@@ -24,8 +24,10 @@ type PreviewToolbarProps = {
   kind: PreviewKind;
   isContentLoading: boolean;
   isDownloading: boolean;
+  isSaving: boolean;
   previewUrl: string | null;
   canDownload: boolean;
+  canSave: boolean;
   pdfZoomApi: PDFViewerZoomApi | null;
   pptxZoomApi: PptxViewerZoomApi | null;
   pptxView: "normal" | "slideSorter";
@@ -37,6 +39,7 @@ type PreviewToolbarProps = {
   onImageZoomChange: (zoom: number) => void;
   editToggle: EditToggleState | null;
   onDownload: () => void;
+  onSave: () => void;
   onCopyLink: () => void;
   onClose: () => void;
 };
@@ -46,8 +49,10 @@ export function PreviewToolbar({
   kind,
   isContentLoading,
   isDownloading,
+  isSaving,
   previewUrl,
   canDownload,
+  canSave,
   pdfZoomApi,
   pptxZoomApi,
   pptxView,
@@ -59,6 +64,7 @@ export function PreviewToolbar({
   onImageZoomChange,
   editToggle,
   onDownload,
+  onSave,
   onCopyLink,
   onClose,
 }: PreviewToolbarProps) {
@@ -112,9 +118,12 @@ export function PreviewToolbar({
         <EditToggleButton editToggle={editToggle} />
         <ToolbarFileActions
           isDownloading={isDownloading}
+          isSaving={isSaving}
           previewUrl={previewUrl}
           canDownload={canDownload}
+          canSave={canSave}
           onDownload={onDownload}
+          onSave={onSave}
           onCopyLink={onCopyLink}
           onClose={onClose}
         />

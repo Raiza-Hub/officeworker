@@ -3,6 +3,7 @@
 import { type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { createOptimisticTempId } from "@/components/agent/agent-chat-utils";
+import type { RegenerateTarget } from "@/components/agent/agent-regenerate-types";
 import type { BillingNoticeData } from "@/components/agent/billing-notice";
 import type {
   ActiveTurn,
@@ -12,15 +13,20 @@ import type {
   OptimisticFirstMessage,
 } from "@/components/agent/optimistic-first-message-types";
 import type { ChatAttachment } from "@/lib/attachments";
+import type { FileEditTarget } from "@/lib/chat-thread-files";
 
 type CreateAgentChatSendActionsArgs = {
   activeTurn: ActiveTurn | null;
   effectiveThreadId: string | null;
   isStopping: boolean;
+  isSubmitting: boolean;
   setIsStopping: Dispatch<SetStateAction<boolean>>;
+  setRegeneratingPromptId: Dispatch<SetStateAction<string | null>>;
   cancelGeneration: (args: ActiveTurn & { threadId: string }) => Promise<unknown>;
+  regenerateReply: (args: { threadId: string; messageId: string }) => Promise<unknown>;
   prompt: string;
   attachments: ChatAttachment[];
+  fileEditTarget: FileEditTarget | null;
   editing: EditingMessage | null;
   isNewChat: boolean;
   ensureDraft: () => Promise<string>;
@@ -28,12 +34,14 @@ type CreateAgentChatSendActionsArgs = {
     threadId: string;
     prompt: string;
     attachments?: ChatAttachment[];
+    fileEditTarget?: FileEditTarget;
   }) => Promise<{ messageId: string }>;
   editMessage: (args: {
     threadId: string;
     messageId: string;
     prompt: string;
     attachments: ChatAttachment[];
+    fileEditTarget?: FileEditTarget;
   }) => Promise<unknown>;
   clearDraft: (token?: number) => void;
   newChatToken: number;
@@ -41,6 +49,7 @@ type CreateAgentChatSendActionsArgs = {
   setEditing: Dispatch<SetStateAction<EditingMessage | null>>;
   setPrompt: Dispatch<SetStateAction<string>>;
   setAttachments: Dispatch<SetStateAction<ChatAttachment[]>>;
+  setFileEditTarget: Dispatch<SetStateAction<FileEditTarget | null>>;
   setOptimisticFirstMessage: Dispatch<
     SetStateAction<OptimisticFirstMessage | null>
   >;
@@ -54,10 +63,14 @@ export function createAgentChatSendActions({
   activeTurn,
   effectiveThreadId,
   isStopping,
+  isSubmitting,
   setIsStopping,
+  setRegeneratingPromptId,
   cancelGeneration,
+  regenerateReply,
   prompt,
   attachments,
+  fileEditTarget,
   editing,
   isNewChat,
   ensureDraft,
@@ -69,6 +82,7 @@ export function createAgentChatSendActions({
   setEditing,
   setPrompt,
   setAttachments,
+  setFileEditTarget,
   setOptimisticFirstMessage,
   setShowConversation,
   setClientThreadId,
@@ -89,9 +103,28 @@ export function createAgentChatSendActions({
     }
   }
 
+  async function handleRegenerate(target: RegenerateTarget) {
+    if (!effectiveThreadId || activeTurn || isSubmitting || isStopping) return;
+    setIsSubmitting(true);
+    setRegeneratingPromptId(target.messageId);
+    setNotice(null);
+    try {
+      await regenerateReply({
+        threadId: effectiveThreadId,
+        messageId: target.messageId,
+      });
+    } catch (error) {
+      reportError(error, "Failed to regenerate answer");
+    } finally {
+      setRegeneratingPromptId(null);
+      setIsSubmitting(false);
+    }
+  }
+
   async function handleSubmit() {
     const trimmed = prompt.trim();
     if (!trimmed && attachments.length === 0) return;
+    const submittedFileEditTarget = fileEditTarget ?? undefined;
 
     if (editing) {
       if (!effectiveThreadId) return;
@@ -110,11 +143,14 @@ export function createAgentChatSendActions({
           messageId: target.id,
           prompt: trimmed,
           attachments,
+          fileEditTarget: submittedFileEditTarget,
         });
         setEditing(null);
         setPrompt("");
         setAttachments([]);
+        setFileEditTarget(null);
       } catch (error) {
+        setFileEditTarget(fileEditTarget);
         reportError(error, "Failed to edit message");
       } finally {
         setIsSubmitting(false);
@@ -140,6 +176,7 @@ export function createAgentChatSendActions({
       setShowConversation(true);
       setPrompt("");
       setAttachments([]);
+      setFileEditTarget(null);
     }
 
     try {
@@ -149,6 +186,7 @@ export function createAgentChatSendActions({
         prompt: trimmed,
         attachments:
           submittedAttachments.length > 0 ? submittedAttachments : undefined,
+        fileEditTarget: submittedFileEditTarget,
       });
 
       if (shouldShowOptimisticFirstMessage && tempId) {
@@ -167,12 +205,14 @@ export function createAgentChatSendActions({
 
       setPrompt("");
       setAttachments([]);
+      setFileEditTarget(null);
     } catch (error) {
       if (shouldShowOptimisticFirstMessage) {
         setOptimisticFirstMessage(null);
         setShowConversation(false);
         setPrompt(trimmed);
         setAttachments(submittedAttachments);
+        setFileEditTarget(fileEditTarget);
         if (error instanceof Error && error.message === "Thread not found") {
           clearDraft();
         }
@@ -186,5 +226,5 @@ export function createAgentChatSendActions({
     }
   }
 
-  return { handleStop, handleSubmit };
+  return { handleStop, handleSubmit, handleRegenerate };
 }

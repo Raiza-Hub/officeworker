@@ -10,7 +10,7 @@ import type { EditingMessage } from "@/store/edit-message";
 type AgentChatNoticesProps = {
   editing: EditingMessage | null;
   notice: BillingNoticeData | null;
-  fileEditPrefix?: string | null;
+  editingFileName?: string | null;
   onCancelEdit: () => void;
   onDismissNotice: () => void;
   onDismissFileEdit?: () => void;
@@ -19,12 +19,12 @@ type AgentChatNoticesProps = {
 export function AgentChatNotices({
   editing,
   notice,
-  fileEditPrefix,
+  editingFileName,
   onCancelEdit,
   onDismissNotice,
   onDismissFileEdit,
 }: AgentChatNoticesProps) {
-  const fileEditName = fileEditPrefix?.trim();
+  const fileEditName = editingFileName?.trim();
   const fileEditNotice = fileEditName
     ? {
         code: "EDITING" as const,

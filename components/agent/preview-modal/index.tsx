@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { resolvePreviewAllowEdit } from "@/lib/file-edit";
 import { showPreviewUnsupportedToast } from "@/lib/preview-errors";
 import { m, useReducedMotion } from "motion/react";
 import { PreviewContent } from "./preview-content";
@@ -33,13 +34,19 @@ export function PreviewModal({
   const controls = usePreviewControlState();
   const close = usePreviewDismiss(onClose, open, controls.reset);
   const url = usePreviewUrlState({ storageKey, filename, mediaType, close });
+  const effectiveAllowEdit = resolvePreviewAllowEdit(
+    allowEdit,
+    url.activeFilename,
+    url.activeMediaType,
+  );
   const actions = usePreviewActions({
     kind: url.kind,
-    allowEdit,
+    allowEdit: effectiveAllowEdit,
     storageKey,
     activeFilename: url.activeFilename,
     previewUrl: url.previewUrl,
     isContentLoading: url.isContentLoading,
+    refreshPreview: url.refresh,
     editor,
     controls,
   });
@@ -74,8 +81,10 @@ export function PreviewModal({
         kind={url.kind}
         isContentLoading={url.isContentLoading}
         isDownloading={actions.isDownloading}
+        isSaving={actions.isSaving}
         previewUrl={url.previewUrl}
         canDownload={actions.canDownload}
+        canSave={actions.canSave}
         pdfZoomApi={editor.pdfZoomApi}
         pptxZoomApi={editor.pptxZoomApi}
         pptxView={editor.pptxView}
@@ -87,6 +96,7 @@ export function PreviewModal({
         onImageZoomChange={controls.setImageZoom}
         editToggle={actions.editToggle}
         onDownload={() => void actions.handleDownload()}
+        onSave={() => void actions.handleSave()}
         onCopyLink={() => void actions.handleCopyLink()}
         onClose={close}
       />
@@ -96,10 +106,10 @@ export function PreviewModal({
         kind={url.kind}
         filename={url.activeFilename}
         isContentLoading={url.isContentLoading}
-        docxEditable={allowEdit === true && controls.docxEditable}
-        pptxEditable={allowEdit === true && controls.pptxEditable}
-        xlsxEditable={allowEdit === true && controls.xlsxEditable}
-        csvEditable={allowEdit === true && controls.csvEditable}
+        docxEditable={effectiveAllowEdit && controls.docxEditable}
+        pptxEditable={effectiveAllowEdit && controls.pptxEditable}
+        xlsxEditable={effectiveAllowEdit && controls.xlsxEditable}
+        csvEditable={effectiveAllowEdit && controls.csvEditable}
         csvZoom={controls.csvZoom}
         onCsvZoomChange={controls.setCsvZoom}
         imageZoom={controls.imageZoom}

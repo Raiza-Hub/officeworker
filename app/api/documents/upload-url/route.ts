@@ -6,7 +6,11 @@ import {
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { isAuthenticatedNextjs } from "@convex-dev/auth/nextjs/server";
 import { z } from "zod";
-import { createR2Client, getR2Config } from "../r2";
+import {
+  createR2Client,
+  getR2Config,
+  registerUploadedStorageKey,
+} from "../r2";
 
 const UPLOAD_TTL_SECONDS = 900;
 const PART_URL_TTL_SECONDS = 86_400;
@@ -37,16 +41,6 @@ export async function POST(request: Request) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (!process.env["R2_ACCOUNT_ID"]) {
-    return Response.json(
-      {
-        error:
-          "R2 is not configured. Set R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY in .env.local.",
-      },
-      { status: 500 },
-    );
-  }
-
   let parsed: z.infer<typeof uploadUrlRequestSchema>;
   try {
     parsed = uploadUrlRequestSchema.parse(await request.json());
@@ -59,10 +53,23 @@ export async function POST(request: Request) {
 
   const config = getR2Config();
   if (!config) {
-    return Response.json({ error: "R2 credentials are incomplete in environment configuration" }, { status: 500 });
+    return Response.json(
+      {
+        error:
+          "R2 is not configured. Set R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY in .env.local.",
+      },
+      { status: 500 },
+    );
   }
 
   const key = `documents/${crypto.randomUUID()}-${presignKey(parsed.fileName)}`;
+  const registerKey = () =>
+    registerUploadedStorageKey({
+      storageKey: key,
+      name: parsed.fileName,
+      mediaType: parsed.fileType,
+      size: parsed.fileSize,
+    });
   try {
     const s3 = createR2Client(config);
 
@@ -97,6 +104,7 @@ export async function POST(request: Request) {
         }),
       );
 
+      await registerKey();
       return Response.json({
         mode: "multipart",
         key,
@@ -115,6 +123,7 @@ export async function POST(request: Request) {
       }),
       { expiresIn: UPLOAD_TTL_SECONDS },
     );
+    await registerKey();
     return Response.json({ mode: "single", url, key });
   } catch (error) {
     return Response.json(

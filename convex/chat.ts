@@ -40,7 +40,35 @@ type ChatAttachment = {
   size: number;
 };
 
+type FileEditTarget = {
+  name: string;
+  key: string;
+};
+
+const fileEditTargetValidator = v.object({
+  name: v.string(),
+  key: v.string(),
+});
+
+async function insertHiddenFileEditTarget(
+  ctx: MutationCtx,
+  messageId: string,
+  threadId: string,
+  target: FileEditTarget,
+) {
+  await ctx.db.insert("messageAttachments", {
+    messageId,
+    threadId,
+    key: target.key,
+    name: target.name,
+    mediaType: "application/x-officeworker-file-ref",
+    size: 0,
+    hidden: true,
+  });
+}
+
 type AgentMessageRow = {
+  _id?: string;
   id?: string;
   order?: number;
   stepOrder?: number;
@@ -52,6 +80,16 @@ type AgentMessageRow = {
 
 function agentMessageRole(message: AgentMessageRow) {
   return message.role ?? message.message?.role;
+}
+
+function agentMessageMatchesId(message: AgentMessageRow, id: string) {
+  return message._id === id || message.id === id;
+}
+
+function agentMessageIds(message: AgentMessageRow): string[] {
+  return [message._id, message.id].filter(
+    (id): id is string => typeof id === "string",
+  );
 }
 
 function agentMessageText(message: AgentMessageRow) {
@@ -100,7 +138,6 @@ async function ensureChatTurnReserved(
     prompt: string;
     attachments: ChatAttachment[];
     reservationKey: string;
-    withTitle: boolean;
   },
 ) {
   const chatHoldKobo =
@@ -115,23 +152,7 @@ async function ensureChatTurnReserved(
     metadata: { threadId: args.threadId, prompt: args.prompt.slice(0, 200) },
   });
 
-  let titleReservationId: Id<"usageReservations"> | undefined;
-  if (args.withTitle) {
-    try {
-      titleReservationId = await reserveCreditsCore(ctx, {
-        userId: args.userId,
-        key: `title:${args.reservationKey}`,
-        operation: "title",
-        amountKobo: BILLING_CONFIG.titleCapKobo,
-        scopeKey: `thread:${args.threadId}`,
-        metadata: { threadId: args.threadId },
-      });
-    } catch (error) {
-      await releaseReservationCore(ctx, chatReservationId, "title_reservation_failed");
-      throw error;
-    }
-  }
-  return { chatReservationId, titleReservationId, chatHoldKobo };
+  return { chatReservationId, chatHoldKobo };
 }
 
 async function reserveSpreadsheetHoldsCore(
@@ -327,6 +348,7 @@ export const sendMessage = mutation({
         }),
       ),
     ),
+    fileEditTarget: v.optional(fileEditTargetValidator),
   },
   handler: async (ctx, args) => {
     const userId = await authorizeThreadAccess(ctx, args.threadId);
@@ -341,24 +363,19 @@ export const sendMessage = mutation({
     }
 
     const chatReservationKey = `chat:${crypto.randomUUID()}`;
-    const { chatReservationId, titleReservationId, chatHoldKobo } =
-      await ensureChatTurnReserved(ctx, {
-        userId,
-        threadId: args.threadId,
-        prompt,
-        attachments: args.attachments ?? [],
-        reservationKey: chatReservationKey,
-        withTitle: isFirstMessage,
-      });
+    const { chatReservationId, chatHoldKobo } = await ensureChatTurnReserved(ctx, {
+      userId,
+      threadId: args.threadId,
+      prompt,
+      attachments: args.attachments ?? [],
+      reservationKey: chatReservationKey,
+    });
 
     const { messageId } = await saveMessage(ctx, components.agent, {
       threadId: args.threadId,
       prompt,
     });
     await ctx.db.patch(chatReservationId, { providerRef: messageId });
-    if (titleReservationId) {
-      await ctx.db.patch(titleReservationId, { providerRef: messageId });
-    }
 
     let customToolHolds: Array<{
       reservationId: Id<"usageReservations">;
@@ -377,7 +394,6 @@ export const sendMessage = mutation({
         ctx,
         [
           chatReservationId,
-          ...(titleReservationId ? [titleReservationId] : []),
           ...customToolHolds.map((hold) => hold.reservationId),
         ],
         "spreadsheet_reservation_failed",
@@ -397,6 +413,14 @@ export const sendMessage = mutation({
         }),
       ),
     );
+    if (args.fileEditTarget) {
+      await insertHiddenFileEditTarget(
+        ctx,
+        messageId,
+        args.threadId,
+        args.fileEditTarget,
+      );
+    }
     if (activity !== null) {
       await ctx.db.patch(activity._id, {
         status: "active",
@@ -404,7 +428,7 @@ export const sendMessage = mutation({
       });
     }
     if (isFirstMessage) {
-      const titleJobId = await ctx.scheduler.runAfter(
+      await ctx.scheduler.runAfter(
         0,
         internal.chatActions.generateThreadTitle,
         {
@@ -412,14 +436,8 @@ export const sendMessage = mutation({
           promptText: prompt.slice(0, MAX_TITLE_PROMPT_CHARS),
           promptMessageId: messageId,
           expectedPrompt: prompt,
-          reservationId: titleReservationId,
         },
       );
-      if (titleReservationId) {
-        await ctx.db.patch(titleReservationId, {
-          metadata: { threadId: args.threadId, titleJobId },
-        });
-      }
     }
 
     await ctx.scheduler.runAfter(0, internal.chatActions.generateReply, {
@@ -431,6 +449,9 @@ export const sendMessage = mutation({
       reservationKey: chatReservationKey,
       holdKobo: chatHoldKobo,
       customToolHolds,
+      ...(args.fileEditTarget
+        ? { fileEditTarget: args.fileEditTarget }
+        : {}),
     });
     return { messageId };
   },
@@ -451,6 +472,7 @@ export const editMessage = mutation({
         }),
       ),
     ),
+    fileEditTarget: v.optional(fileEditTargetValidator),
   },
   handler: async (ctx, args) => {
     const userId = await authorizeThreadAccess(ctx, args.threadId);
@@ -461,7 +483,9 @@ export const editMessage = mutation({
     }
 
     const messages = await listThreadAgentMessages(ctx, args.threadId);
-    const target = messages.find((message) => message.id === args.messageId);
+    const target = messages.find((message) =>
+      agentMessageMatchesId(message, args.messageId),
+    );
     const targetOrder = target?.order;
     if (!target || agentMessageRole(target) !== "user" || targetOrder === undefined) {
       throw new Error("Message not found");
@@ -474,16 +498,11 @@ export const editMessage = mutation({
         (message.order === targetOrder && (message.stepOrder ?? 0) > 0)
       );
     });
-    const deletedIds = new Set(
-      deletedMessages
-        .map((message) => message.id)
-        .filter((id): id is string => typeof id === "string"),
-    );
+    const deletedIds = new Set(deletedMessages.flatMap(agentMessageIds));
     const deletedPromptIds = new Set(
       deletedMessages
         .filter((message) => agentMessageRole(message) === "user")
-        .map((message) => message.id)
-        .filter((id): id is string => typeof id === "string"),
+        .flatMap(agentMessageIds),
     );
 
     const timings = await ctx.db
@@ -495,10 +514,14 @@ export const editMessage = mutation({
         .filter((timing) => timing.status === "running")
         .map((timing) => timing.promptMessageId),
     );
+    const shouldCancelBrowserRun = [args.messageId, ...deletedPromptIds].some(
+      (id) => runningPromptIds.has(id),
+    );
     const messageOrderById = new Map<string, number>();
     for (const message of messages) {
-      if (typeof message.id === "string" && typeof message.order === "number") {
-        messageOrderById.set(message.id, message.order);
+      if (typeof message.order !== "number") continue;
+      for (const id of agentMessageIds(message)) {
+        messageOrderById.set(id, message.order);
       }
     }
     for (const promptMessageId of [args.messageId, ...deletedPromptIds]) {
@@ -521,6 +544,13 @@ export const editMessage = mutation({
     );
     const isFirstPrompt = targetOrder === firstPromptOrder;
     const editedPromptIds = new Set([args.messageId, ...deletedPromptIds]);
+    if (shouldCancelBrowserRun) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.browserUseJobs.cancelActiveRunForThread,
+        { userId, threadId: args.threadId },
+      );
+    }
     const finishedAt = Date.now();
     await Promise.all(
       timings
@@ -544,7 +574,7 @@ export const editMessage = mutation({
       (reservation) =>
         reservation.providerRef !== undefined &&
         editedPromptIds.has(reservation.providerRef) &&
-        ["chat", "title", "custom_tool"].includes(reservation.operation),
+          ["chat", "custom_tool"].includes(reservation.operation),
     );
     if (staleReservations.length > 0) {
       await releaseReservationsCore(
@@ -553,20 +583,6 @@ export const editMessage = mutation({
         "message_edited",
       );
     }
-    await Promise.all(
-      staleReservations
-        .filter((reservation) => reservation.operation === "title")
-        .map((reservation) =>
-          (reservation.metadata as { titleJobId?: string } | null)?.titleJobId,
-        )
-        .filter((jobId): jobId is string => jobId !== undefined)
-        .map(async (jobId) => {
-          try {
-            await ctx.scheduler.cancel(jobId as Id<"_scheduled_functions">);
-          } catch {}
-        }),
-    );
-
     await agent.updateMessage(ctx, {
       messageId: args.messageId,
       patch: {
@@ -588,11 +604,30 @@ export const editMessage = mutation({
           .map((row) => ctx.db.delete(row._id)),
       );
     }
+    await ctx.runMutation(internal.browserUseRuns.deleteFilesForPromptIds, {
+      userId,
+      threadId: args.threadId,
+      promptMessageIds: [...editedPromptIds],
+    });
 
-    const existingAttachmentRows = await ctx.db
+    const attachmentRows = await ctx.db
       .query("messageAttachments")
       .withIndex("by_message", (q) => q.eq("messageId", args.messageId))
       .collect();
+    await Promise.all(
+      attachmentRows
+        .filter((row) => row.hidden)
+        .map((row) => ctx.db.delete(row._id)),
+    );
+    const existingAttachmentRows = attachmentRows.filter((row) => !row.hidden);
+    if (args.fileEditTarget) {
+      await insertHiddenFileEditTarget(
+        ctx,
+        args.messageId,
+        args.threadId,
+        args.fileEditTarget,
+      );
+    }
     const existingAttachmentKeys = new Set(
       existingAttachmentRows.map((row) => row.key),
     );
@@ -637,19 +672,14 @@ export const editMessage = mutation({
     );
 
     const chatReservationKey = `chat:${crypto.randomUUID()}`;
-    const { chatReservationId, titleReservationId, chatHoldKobo } =
-      await ensureChatTurnReserved(ctx, {
-        userId,
-        threadId: args.threadId,
-        prompt,
-        attachments,
-        reservationKey: chatReservationKey,
-        withTitle: isFirstPrompt,
-      });
+    const { chatReservationId, chatHoldKobo } = await ensureChatTurnReserved(ctx, {
+      userId,
+      threadId: args.threadId,
+      prompt,
+      attachments,
+      reservationKey: chatReservationKey,
+    });
     await ctx.db.patch(chatReservationId, { providerRef: args.messageId });
-    if (titleReservationId) {
-      await ctx.db.patch(titleReservationId, { providerRef: args.messageId });
-    }
     if (isFirstPrompt) {
       await clearThreadTitle(ctx, args.threadId);
     }
@@ -683,7 +713,7 @@ export const editMessage = mutation({
     }
 
     if (isFirstPrompt) {
-      const titleJobId = await ctx.scheduler.runAfter(
+      await ctx.scheduler.runAfter(
         0,
         internal.chatActions.generateThreadTitle,
         {
@@ -691,14 +721,8 @@ export const editMessage = mutation({
           promptText: prompt.slice(0, MAX_TITLE_PROMPT_CHARS),
           promptMessageId: args.messageId,
           expectedPrompt: prompt,
-          reservationId: titleReservationId,
         },
       );
-      if (titleReservationId) {
-        await ctx.db.patch(titleReservationId, {
-          metadata: { threadId: args.threadId, titleJobId },
-        });
-      }
     }
 
     await ctx.scheduler.runAfter(0, internal.chatActions.generateReply, {
@@ -710,6 +734,171 @@ export const editMessage = mutation({
       reservationKey: chatReservationKey,
       holdKobo: chatHoldKobo,
       customToolHolds,
+      ...(args.fileEditTarget
+        ? { fileEditTarget: args.fileEditTarget }
+        : {}),
+    });
+    return { messageId: args.messageId };
+  },
+});
+
+export const regenerateReply = mutation({
+  args: {
+    threadId: v.string(),
+    messageId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const userId = await authorizeThreadAccess(ctx, args.threadId);
+    const messages = await listThreadAgentMessages(ctx, args.threadId);
+    const target = messages.find((message) =>
+      agentMessageMatchesId(message, args.messageId),
+    );
+    const targetOrder = target?.order;
+    if (
+      !target ||
+      agentMessageRole(target) !== "user" ||
+      targetOrder === undefined
+    ) {
+      throw new Error("Message not found");
+    }
+
+    const deletedMessages = messages.filter((message) => {
+      if (typeof message.order !== "number") return false;
+      return (
+        message.order > targetOrder ||
+        (message.order === targetOrder && (message.stepOrder ?? 0) > 0)
+      );
+    });
+    const deletedIds = new Set(deletedMessages.flatMap(agentMessageIds));
+    const deletedPromptIds = new Set(
+      deletedMessages
+        .filter((message) => agentMessageRole(message) === "user")
+        .flatMap(agentMessageIds),
+    );
+    const affectedPromptIds = new Set([args.messageId, ...deletedPromptIds]);
+
+    const prompt = agentMessageText(target).trim();
+    const attachmentRows = await ctx.db
+      .query("messageAttachments")
+      .withIndex("by_message", (q) => q.eq("messageId", args.messageId))
+      .collect();
+    const fileEditTargetRow = attachmentRows.find((row) => row.hidden);
+    const fileEditTarget = fileEditTargetRow
+      ? { name: fileEditTargetRow.name, key: fileEditTargetRow.key }
+      : undefined;
+    const attachments = attachmentRows
+      .filter((row) => !row.hidden)
+      .map((row) => ({
+        key: row.key,
+        name: row.name,
+        mediaType: row.mediaType,
+        size: row.size,
+      }));
+    if (!prompt && attachments.length === 0) {
+      throw new Error("Message is empty");
+    }
+
+    const timingRows = await ctx.db
+      .query("assistantTurnTimings")
+      .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
+      .collect();
+    const affectedTimings = timingRows.filter((row) =>
+      affectedPromptIds.has(row.promptMessageId),
+    );
+    if (affectedTimings.some((row) => row.status === "running")) {
+      throw new Error("Generation is still running");
+    }
+    await Promise.all(affectedTimings.map((row) => ctx.db.delete(row._id)));
+
+    const activeReservations = await ctx.db
+      .query("usageReservations")
+      .withIndex("by_scope_status", (q) =>
+        q.eq("scopeKey", `thread:${args.threadId}`).eq("status", "active"),
+      )
+      .collect();
+    const staleReservations = activeReservations.filter(
+      (reservation) =>
+        reservation.providerRef !== undefined &&
+        affectedPromptIds.has(reservation.providerRef) &&
+        ["chat", "custom_tool"].includes(reservation.operation),
+    );
+    if (staleReservations.length > 0) {
+      await releaseReservationsCore(
+        ctx,
+        staleReservations.map((reservation) => reservation._id),
+        "message_regenerated",
+      );
+    }
+
+    await deleteMessagesAfterOrder(ctx, args.threadId, targetOrder);
+
+    const threadAttachmentRows = await ctx.db
+      .query("messageAttachments")
+      .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
+      .collect();
+    await Promise.all(
+      threadAttachmentRows
+        .filter((row) => deletedIds.has(row.messageId))
+        .map((row) => ctx.db.delete(row._id)),
+    );
+    await ctx.runMutation(internal.browserUseRuns.deleteFilesForPromptIds, {
+      userId,
+      threadId: args.threadId,
+      promptMessageIds: [...affectedPromptIds],
+    });
+
+    const chatReservationKey = `chat:${crypto.randomUUID()}`;
+    const { chatReservationId, chatHoldKobo } = await ensureChatTurnReserved(ctx, {
+      userId,
+      threadId: args.threadId,
+      prompt,
+      attachments,
+      reservationKey: chatReservationKey,
+    });
+    await ctx.db.patch(chatReservationId, { providerRef: args.messageId });
+
+    let customToolHolds: Array<{
+      reservationId: Id<"usageReservations">;
+      attachmentKey: string;
+    }> = [];
+    try {
+      customToolHolds = await reserveSpreadsheetHoldsCore(ctx, {
+        userId,
+        threadId: args.threadId,
+        promptMessageId: args.messageId,
+        attachments,
+        keyPrefix: chatReservationKey,
+      });
+    } catch (error) {
+      await releaseReservationsCore(
+        ctx,
+        [chatReservationId, ...customToolHolds.map((hold) => hold.reservationId)],
+        "spreadsheet_reservation_failed",
+      );
+      throw error;
+    }
+
+    const activity = await ctx.db
+      .query("threadActivity")
+      .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
+      .first();
+    if (activity) {
+      await ctx.db.patch(activity._id, {
+        status: "active",
+        lastActivityAt: Date.now(),
+      });
+    }
+
+    await ctx.scheduler.runAfter(0, internal.chatActions.generateReply, {
+      userId,
+      threadId: args.threadId,
+      promptMessageId: args.messageId,
+      attachments,
+      reservationId: chatReservationId,
+      reservationKey: chatReservationKey,
+      holdKobo: chatHoldKobo,
+      customToolHolds,
+      ...(fileEditTarget ? { fileEditTarget } : {}),
     });
     return { messageId: args.messageId };
   },
@@ -722,7 +911,7 @@ export const cancelGeneration = mutation({
     order: v.number(),
   },
   handler: async (ctx, args) => {
-    await authorizeThreadAccess(ctx, args.threadId);
+    const userId = await authorizeThreadAccess(ctx, args.threadId);
     const timing = await ctx.db
       .query("assistantTurnTimings")
       .withIndex("by_prompt", (q) =>
@@ -748,6 +937,11 @@ export const cancelGeneration = mutation({
       order: args.order,
       reason: "User cancelled",
     });
+    await ctx.scheduler.runAfter(
+      0,
+      internal.browserUseJobs.cancelActiveRunForThread,
+      { userId, threadId: args.threadId },
+    );
     const activeReservations = await ctx.db
       .query("usageReservations")
       .withIndex("by_scope_status", (q) =>
@@ -758,7 +952,7 @@ export const cancelGeneration = mutation({
       .filter(
         (reservation) =>
           reservation.providerRef === args.promptMessageId &&
-          ["chat", "title", "custom_tool"].includes(reservation.operation),
+        ["chat", "custom_tool"].includes(reservation.operation),
       )
       .map((reservation) => reservation._id);
     if (reservationIds.length > 0) {
@@ -794,6 +988,7 @@ async function joinAttachments<T extends { id: string }>(
   const attachmentsByMessageId = new Map<string, ChatAttachment[]>();
   for (const rows of attachmentsById) {
     for (const row of rows) {
+      if (row.hidden) continue;
       const list = attachmentsByMessageId.get(row.messageId) ?? [];
       list.push({
         key: row.key,
@@ -857,12 +1052,26 @@ export const listThreads = query({
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Not authenticated");
-    return await ctx.db
+    const threads = await ctx.db
       .query("threadActivity")
       .withIndex("by_user_activity", (q) => q.eq("userId", userId))
       .filter((q) => q.neq(q.field("status"), "draft"))
       .order("desc")
       .paginate(args.paginationOpts);
+    const page = await Promise.all(
+      threads.page.map(async (thread) => {
+        const awaitingApproval = await ctx.db
+          .query("browserUseFiles")
+          .withIndex("by_user_thread", (q) =>
+            q.eq("userId", userId).eq("threadId", thread.threadId),
+          )
+          .filter((q) => q.eq(q.field("kind"), "upload_candidate"))
+          .filter((q) => q.eq(q.field("status"), "available"))
+          .first();
+        return { ...thread, awaitingApproval: awaitingApproval !== null };
+      }),
+    );
+    return { ...threads, page };
   },
 });
 
@@ -957,9 +1166,9 @@ export const recordTurnFinished = internalMutation({
 export const deleteThread = mutation({
   args: { threadId: v.string() },
   handler: async (ctx, args) => {
-    await authorizeThreadAccess(ctx, args.threadId);
+    const userId = await authorizeThreadAccess(ctx, args.threadId);
     await agent.deleteThreadAsync(ctx, { threadId: args.threadId });
-    const [rows, attachmentRows, timingRows] = await Promise.all([
+    const [rows, attachmentRows, timingRows, browserFiles] = await Promise.all([
       ctx.db
         .query("threadActivity")
         .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
@@ -972,9 +1181,15 @@ export const deleteThread = mutation({
         .query("assistantTurnTimings")
         .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
         .collect(),
+      ctx.db
+        .query("browserUseFiles")
+        .withIndex("by_user_thread", (q) =>
+          q.eq("userId", userId).eq("threadId", args.threadId),
+        )
+        .collect(),
     ]);
     await Promise.all(
-      [...rows, ...attachmentRows, ...timingRows].map((row) =>
+      [...rows, ...attachmentRows, ...timingRows, ...browserFiles].map((row) =>
         ctx.db.delete(row._id),
       ),
     );
@@ -1019,27 +1234,16 @@ export const applyThreadTitle = internalMutation({
   args: {
     threadId: v.string(),
     title: v.string(),
-    reservationId: v.optional(v.id("usageReservations")),
     promptMessageId: v.optional(v.string()),
     expectedPrompt: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    if (args.reservationId) {
-      const reservation = await ctx.db.get(args.reservationId);
-      if (!reservation || reservation.status !== "active") return false;
-      if (
-        args.promptMessageId &&
-        reservation.providerRef !== args.promptMessageId
-      ) {
-        return false;
-      }
-    }
-
     if (args.promptMessageId && args.expectedPrompt !== undefined) {
       const messages = await listThreadAgentMessages(ctx, args.threadId);
       const prompt = messages.find(
         (message) =>
-          message.id === args.promptMessageId &&
+          args.promptMessageId !== undefined &&
+          agentMessageMatchesId(message, args.promptMessageId) &&
           agentMessageRole(message) === "user",
       );
       if (!prompt || agentMessageText(prompt) !== args.expectedPrompt) {

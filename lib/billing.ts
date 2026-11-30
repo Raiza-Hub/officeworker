@@ -1,9 +1,10 @@
+import { v } from "convex/values";
+
 export const BILLING_CONFIG = {
   markupPct: 80,
   holdSafetyFactor: 1.25,
   browserUseMaxCostUsd: 0.1,
   chatTurnCapKobo: 2_000,
-  titleCapKobo: 500,
   customToolCapKobo: 2_000,
   pdfCapKobo: 2_000,
   staleHoldMs: 10 * 60 * 1000,
@@ -13,9 +14,15 @@ export const BILLING_CONFIG = {
   },
 } as const;
 
+export const billingOperationValidator = v.union(
+  v.literal("chat"),
+  v.literal("pdf"),
+  v.literal("browser_use"),
+  v.literal("custom_tool"),
+);
+
 export type BillingOperation =
   | "chat"
-  | "title"
   | "pdf"
   | "browser_use"
   | "custom_tool";
@@ -141,43 +148,36 @@ export function parseExchangeRateApiRate(payload: unknown): ParsedFxRate | null 
   };
 }
 
-export function openRouterCostUsd(
-  usage: unknown,
-  providerMetadata: unknown,
-): number | null {
-  const usageRecord = isRecord(usage) ? usage : {};
-  const metadataRecord = isRecord(providerMetadata) ? providerMetadata : {};
-  const openrouter = isRecord(metadataRecord.openrouter)
-    ? metadataRecord.openrouter
-    : {};
-  const openrouterUsage = isRecord(openrouter.usage) ? openrouter.usage : {};
-  const rawUsage = isRecord(usageRecord.raw) ? usageRecord.raw : {};
-  const candidates = [
-    openrouterUsage.cost,
-    rawUsage.cost,
-    usageRecord.cost,
-  ];
-  for (const candidate of candidates) {
-    if (
-      typeof candidate === "number" &&
-      Number.isFinite(candidate) &&
-      candidate >= 0
-    ) {
-      return candidate;
-    }
-  }
-  return null;
+function nonNegativeNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : 0;
 }
 
-export function estimateOpenRouterCostUsd(usage: unknown): number {
+function nestedNumber(value: unknown, key: string): number {
+  return isRecord(value) ? nonNegativeNumber(value[key]) : 0;
+}
+
+export function zaiChargeUsd(usage: unknown): number {
   if (!isRecord(usage)) return 0;
+  const rawUsage = isRecord(usage.raw) ? usage.raw : {};
+  const rawCacheDetails = isRecord(rawUsage.prompt_tokens_details)
+    ? rawUsage.prompt_tokens_details
+    : {};
   const inputTokens =
-    typeof usage.inputTokens === "number" && Number.isFinite(usage.inputTokens)
-      ? usage.inputTokens
-      : 0;
+    nonNegativeNumber(usage.inputTokens) || nonNegativeNumber(rawUsage.prompt_tokens);
   const outputTokens =
-    typeof usage.outputTokens === "number" && Number.isFinite(usage.outputTokens)
-      ? usage.outputTokens
-      : 0;
-  return inputTokens * 0.0000000399 + outputTokens * 0.0000000784;
+    nonNegativeNumber(usage.outputTokens) ||
+    nonNegativeNumber(rawUsage.completion_tokens);
+  const cachedTokens = Math.min(
+    inputTokens,
+    nonNegativeNumber(nestedNumber(usage.inputTokenDetails, "cacheReadTokens")) ||
+      nonNegativeNumber(rawCacheDetails.cached_tokens),
+  );
+  const uncachedTokens = Math.max(0, inputTokens - cachedTokens);
+  return (
+    uncachedTokens * 0.00000015 +
+    cachedTokens * 0.00000003 +
+    outputTokens * 0.0000005
+  );
 }

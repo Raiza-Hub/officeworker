@@ -17,6 +17,7 @@ import type * as auth from "../auth.js";
 import type * as billing from "../billing.js";
 import type * as browserUse from "../browserUse.js";
 import type * as browserUseJobs from "../browserUseJobs.js";
+import type * as browserUseRuns from "../browserUseRuns.js";
 import type * as chat from "../chat.js";
 import type * as chatActions from "../chatActions.js";
 import type * as cleanup from "../cleanup.js";
@@ -24,15 +25,16 @@ import type * as credits from "../credits.js";
 import type * as crons from "../crons.js";
 import type * as documents from "../documents.js";
 import type * as encryption from "../encryption.js";
+import type * as fileUploads from "../fileUploads.js";
 import type * as fx from "../fx.js";
 import type * as http from "../http.js";
 import type * as paymentReports from "../paymentReports.js";
 import type * as portalAdapter from "../portalAdapter.js";
 import type * as r2 from "../r2.js";
-import type * as submissions from "../submissions.js";
 import type * as users from "../users.js";
 import type * as workspace from "../workspace.js";
 import type * as workspaceActions from "../workspaceActions.js";
+import type * as zai from "../zai.js";
 
 import type {
   ApiFromModules,
@@ -50,6 +52,7 @@ declare const fullApi: ApiFromModules<{
   billing: typeof billing;
   browserUse: typeof browserUse;
   browserUseJobs: typeof browserUseJobs;
+  browserUseRuns: typeof browserUseRuns;
   chat: typeof chat;
   chatActions: typeof chatActions;
   cleanup: typeof cleanup;
@@ -57,15 +60,16 @@ declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   documents: typeof documents;
   encryption: typeof encryption;
+  fileUploads: typeof fileUploads;
   fx: typeof fx;
   http: typeof http;
   paymentReports: typeof paymentReports;
   portalAdapter: typeof portalAdapter;
   r2: typeof r2;
-  submissions: typeof submissions;
   users: typeof users;
   workspace: typeof workspace;
   workspaceActions: typeof workspaceActions;
+  zai: typeof zai;
 }>;
 
 /**

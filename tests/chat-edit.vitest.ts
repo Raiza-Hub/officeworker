@@ -1,4 +1,4 @@
-process.env.AI_MODEL = "test-model";
+process.env.AI_MODEL = "glm-5.3-flash";
 
 import { createThread, saveMessage } from "@convex-dev/agent";
 import componentTest from "@convex-dev/agent/test";
@@ -7,7 +7,6 @@ import { convexTest, type TestConvex } from "convex-test";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, components, internal } from "../convex/_generated/api";
 import schema from "../convex/schema";
-import { BILLING_CONFIG } from "../lib/billing";
 
 const modules = import.meta.glob("../convex/**/*.ts");
 
@@ -27,6 +26,19 @@ async function patchMessageExternalId(t: Test, messageId: string) {
     ) => Promise<void>;
   }).runInComponent("agent", async (ctx) => {
     await ctx.db.patch("messages", messageId, { id: messageId });
+  });
+}
+
+async function clearMessageExternalId(t: Test, messageId: string) {
+  await (t as unknown as {
+    runInComponent: (
+      name: string,
+      fn: (ctx: {
+        db: { patch: (table: string, id: string, patch: object) => Promise<void> };
+      }) => Promise<void>,
+    ) => Promise<void>;
+  }).runInComponent("agent", async (ctx) => {
+    await ctx.db.patch("messages", messageId, { id: undefined });
   });
 }
 
@@ -88,26 +100,6 @@ async function seedGeneratedMessages(
 
 async function getThreadTitle(t: Test, threadId: string) {
   return await t.query(components.agent.threads.getThread, { threadId });
-}
-
-async function seedTitleReservation(
-  t: Test,
-  userId: string,
-  threadId: string,
-  messageId: string,
-) {
-  const reservationId = await t.mutation(internal.credits.reserveCredits, {
-    userId: userId as never,
-    key: `title:${threadId}:${messageId}`,
-    operation: "title",
-    amountKobo: BILLING_CONFIG.titleCapKobo,
-    scopeKey: `thread:${threadId}`,
-    metadata: { threadId },
-  });
-  await t.run(async (ctx) => {
-    await ctx.db.patch(reservationId, { providerRef: messageId });
-  });
-  return reservationId;
 }
 
 async function seedEditorThread(prompt = "original prompt") {
@@ -180,48 +172,113 @@ describe("chat message editing", () => {
     expect(page.page.filter((message) => message.text?.startsWith("generated"))).toEqual([]);
   });
 
-  test("a released title reservation cannot apply a generated title", async () => {
-    const { t, userId, threadId, messageId } = await seedEditorThread(
-      "first prompt",
+  test("editing accepts a prompt with only an internal agent id", async () => {
+    const { t, authed, userId, threadId, messageId } = await seedEditorThread(
+      "old prompt",
     );
-    const reservationId = await seedTitleReservation(
-      t,
-      userId,
+    await clearMessageExternalId(t, messageId);
+    await seedGeneratedMessages(t, threadId, userId, messageId, 3);
+    vi.useFakeTimers();
+
+    await authed.mutation(api.chat.editMessage, {
       threadId,
       messageId,
-    );
-    await t.mutation(internal.credits.releaseReservation, {
-      reservationId,
-      reason: "message_edited",
+      prompt: "replacement prompt",
     });
 
+    const page = await t.query(components.agent.messages.listMessagesByThreadId, {
+      threadId,
+      order: "asc",
+      paginationOpts: { cursor: null, numItems: 1000 },
+    });
+    expect(page.page.filter((message) => message.text?.startsWith("generated"))).toEqual([]);
+  });
+
+  test("editing deletes browser files tied to the replaced prompts", async () => {
+    const { t, authed, userId, threadId, messageId } = await seedEditorThread(
+      "old prompt",
+    );
+    await t.run(async (ctx) => {
+      const sessionId = await ctx.db.insert("browserUseSessions", {
+        userId,
+        threadId,
+        goal: "Collect work",
+        status: "completed",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      await ctx.db.insert("browserUseFiles", {
+        userId,
+        threadId,
+        sessionId,
+        promptMessageId: messageId,
+        key: "browser/teacher/stale.csv",
+        name: "stale.csv",
+        kind: "input",
+        status: "available",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+      await ctx.db.insert("browserUseFiles", {
+        userId,
+        threadId,
+        sessionId,
+        promptMessageId: "unrelated-prompt",
+        key: "browser/teacher/keep.csv",
+        name: "keep.csv",
+        kind: "output",
+        status: "available",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    });
+    vi.useFakeTimers();
+
+    await authed.mutation(api.chat.editMessage, {
+      threadId,
+      messageId,
+      prompt: "replacement prompt",
+    });
+
+    const files = await authed.query(api.browserUseRuns.listThreadFiles, {
+      threadId,
+    });
+    expect(files.map((file) => file.name)).toEqual(["keep.csv"]);
+  });
+
+  test("a stale title job cannot apply a generated title after an edit", async () => {
+    const { t, authed, threadId, messageId } = await seedEditorThread(
+      "first prompt",
+    );
+    vi.useFakeTimers();
+
+    await authed.mutation(api.chat.editMessage, {
+      threadId,
+      messageId,
+      prompt: "replacement prompt",
+    });
     await t.mutation(internal.chat.applyThreadTitle, {
       threadId,
       title: "Stale title",
-      reservationId,
       promptMessageId: messageId,
+      expectedPrompt: "first prompt",
     });
 
     const metadata = await getThreadTitle(t, threadId);
     expect(metadata?.title).toBeUndefined();
   });
 
-  test("editing the first prompt regenerates its title", async () => {
-    const { t, authed, userId, threadId, messageId } = await seedEditorThread(
+  test("editing the first prompt regenerates its title without a title hold", async () => {
+    const { t, authed, threadId, messageId } = await seedEditorThread(
       "first prompt",
-    );
-    const reservationId = await seedTitleReservation(
-      t,
-      userId,
-      threadId,
-      messageId,
     );
     await t.mutation(internal.chat.applyThreadTitle, {
       threadId,
       title: "Old title",
-      reservationId,
       promptMessageId: messageId,
+      expectedPrompt: "first prompt",
     });
+    expect((await getThreadTitle(t, threadId))?.title).toBe("Old title");
     vi.useFakeTimers();
 
     await authed.mutation(api.chat.editMessage, {
@@ -232,10 +289,12 @@ describe("chat message editing", () => {
 
     const metadata = await getThreadTitle(t, threadId);
     expect(metadata?.title).toBe("");
-    const staleReservation = await t.run(
-      async (ctx) => await ctx.db.get(reservationId),
+    const operations = await t.run(async (ctx) =>
+      (await ctx.db.query("usageReservations").collect()).map(
+        (reservation) => reservation.operation,
+      ),
     );
-    expect(staleReservation?.status).toBe("released");
+    expect(operations).toEqual(["chat"]);
   });
 
   test("editor can change the text of a sent prompt", async () => {

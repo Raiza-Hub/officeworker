@@ -2,15 +2,14 @@ import { describe, expect, test } from "bun:test";
 import {
   BILLING_CONFIG,
   computeSettlement,
-  estimateOpenRouterCostUsd,
   holdForUsdCost,
   koboToNaira,
   nairaToKobo,
-  openRouterCostUsd,
   parseExchangeRateApiRate,
   parseFrankfurterRate,
   usdForKobo,
   usdToKobo,
+  zaiChargeUsd,
   type FxSnapshot,
 } from "../lib/billing";
 
@@ -136,21 +135,37 @@ describe("billing helpers", () => {
     expect(parseExchangeRateApiRate({ result: "success", base_code: "USD", rates: {} })).toBeNull();
   });
 
-  test("reads actual provider cost and estimates from tokens", () => {
+  test("charges Z.ai usage from uncached, cached, and output tokens", () => {
     expect(
-      openRouterCostUsd(
-        { inputTokens: 10, outputTokens: 5 },
-        { openrouter: { usage: { cost: 0.0025 } } },
-      ),
-    ).toBe(0.0025);
-    expect(openRouterCostUsd({}, {})).toBeNull();
-    expect(estimateOpenRouterCostUsd({ inputTokens: 1_000_000, outputTokens: 0 })).toBeCloseTo(
-      0.0399,
-      6,
-    );
-    expect(estimateOpenRouterCostUsd({ inputTokens: 0, outputTokens: 1_000_000 })).toBeCloseTo(
-      0.0784,
-      6,
-    );
+      zaiChargeUsd({
+        inputTokens: 1_000_000,
+        outputTokens: 0,
+        inputTokenDetails: { cacheReadTokens: 0 },
+      }),
+    ).toBeCloseTo(0.15, 6);
+    expect(
+      zaiChargeUsd({
+        inputTokens: 0,
+        outputTokens: 1_000_000,
+        inputTokenDetails: { cacheReadTokens: 0 },
+      }),
+    ).toBeCloseTo(0.5, 6);
+    expect(
+      zaiChargeUsd({
+        inputTokens: 1_000_000,
+        outputTokens: 0,
+        inputTokenDetails: { cacheReadTokens: 1_000_000 },
+      }),
+    ).toBeCloseTo(0.03, 6);
+    expect(
+      zaiChargeUsd({
+        raw: {
+          prompt_tokens: 1_000_000,
+          completion_tokens: 500_000,
+          prompt_tokens_details: { cached_tokens: 200_000 },
+        },
+      }),
+    ).toBeCloseTo(0.8 * 0.15 + 0.2 * 0.03 + 0.5 * 0.5, 6);
+    expect(zaiChargeUsd({})).toBe(0);
   });
 });

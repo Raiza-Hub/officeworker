@@ -1,11 +1,14 @@
 "use node";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { BrowserUse } from "browser-use-sdk/v4";
+import { BrowserUse, BrowserUseError } from "browser-use-sdk/v4";
 
 export const RUN_KEEP_ALIVE_SECONDS = 120;
 export const DOWNLOAD_URL_TOLERANCE_MS = 5 * 60 * 1000; // 5 minutes to tolerate slow networks and 60s URL refresh
 export const POLL_INTERVAL_MS = 4000;
+const RATE_LIMIT_MAX_RETRIES = 4;
+const RATE_LIMIT_DEFAULT_WAIT_MS = 1000;
+const RATE_LIMIT_MAX_WAIT_MS = 60_000;
 
 function getApiKey(): string {
   const key = process.env.BROWSER_USE_API_KEY;
@@ -24,6 +27,51 @@ function getClient(): BrowserUse {
 
 export async function sleep(ms: number) {
   await new Promise((r) => setTimeout(r, ms));
+}
+
+export function rateLimitWaitMs(error: unknown): number | null {
+  if (error instanceof BrowserUseError) {
+    if (error.statusCode !== 429) return null;
+    const seconds = typeof error.retryAfter === "number" ? error.retryAfter : 0;
+    return Number.isFinite(seconds) && seconds > 0
+      ? Math.min(RATE_LIMIT_MAX_WAIT_MS, Math.round(seconds * 1000))
+      : RATE_LIMIT_DEFAULT_WAIT_MS;
+  }
+  if (error && typeof error === "object") {
+    const record = error as { statusCode?: unknown; status?: unknown; retryAfter?: unknown };
+    const status = record.statusCode ?? record.status;
+    if (status !== 429) return null;
+    const raw = record.retryAfter;
+    const seconds = typeof raw === "number" ? raw : Number(raw);
+    return Number.isFinite(seconds) && seconds > 0
+      ? Math.min(RATE_LIMIT_MAX_WAIT_MS, Math.round(seconds * 1000))
+      : RATE_LIMIT_DEFAULT_WAIT_MS;
+  }
+  return null;
+}
+
+async function withRateLimitRetry<T>(label: string, run: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await run();
+    } catch (error) {
+      const waitMs = rateLimitWaitMs(error);
+      if (waitMs === null || attempt >= RATE_LIMIT_MAX_RETRIES) throw error;
+      console.warn(`Browser Use rate limit on ${label}; retrying after ${waitMs}ms`);
+      await sleep(waitMs);
+    }
+  }
+}
+
+export function retryAfterHeaderMs(value: string | null): number {
+  if (!value) return RATE_LIMIT_DEFAULT_WAIT_MS;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(RATE_LIMIT_MAX_WAIT_MS, Math.max(RATE_LIMIT_DEFAULT_WAIT_MS, Math.round(seconds * 1000)));
+  }
+  const retryAt = Date.parse(value);
+  if (!Number.isFinite(retryAt)) return RATE_LIMIT_DEFAULT_WAIT_MS;
+  return Math.min(RATE_LIMIT_MAX_WAIT_MS, Math.max(RATE_LIMIT_DEFAULT_WAIT_MS, retryAt - Date.now()));
 }
 
 function asStringId(v: unknown): string | undefined {
@@ -68,12 +116,16 @@ function workspaceIdOf(run: BrowserUseRun): string | undefined {
 
 export async function createProfile(name?: string) {
   const client = getClient();
-  return await client.profiles.create(name ? { name } : undefined);
+  return await withRateLimitRetry("profile.create", async () =>
+    await client.profiles.create(name ? { name } : undefined),
+  );
 }
 
 export async function createWorkspace(name?: string) {
   const client = getClient();
-  return await client.workspaces.create(name ? { name } : undefined);
+  return await withRateLimitRetry("workspace.create", async () =>
+    await client.workspaces.create(name ? { name } : undefined),
+  );
 }
 
 export type SecretBinding = {
@@ -142,29 +194,31 @@ export async function createRun(input: CreateRunInput): Promise<{
     body[k] = v;
   }
 
-  const rawResp = await client.runs.create(body as any);
+  const rawResp = await withRateLimitRetry("run.create", async () => await client.runs.create(body as any));
   const raw = normalizeRun(rawResp);
   return { id: runIdOf(raw), raw, sessionId: sessionIdOf(raw), workspaceId: workspaceIdOf(raw) };
 }
 
 export async function getRunStatus(runId: string) {
   const client = getClient();
-  return await client.runs.status(runId);
+  return await withRateLimitRetry("run.status", async () => await client.runs.status(runId));
 }
 
 export async function getRun(runId: string) {
   const client = getClient();
-  return normalizeRun(await client.runs.get(runId));
+  return normalizeRun(await withRateLimitRetry("run.get", async () => await client.runs.get(runId)));
 }
 
 export async function cancelRun(runId: string) {
   const client = getClient();
-  return await client.runs.cancel(runId);
+  return await withRateLimitRetry("run.cancel", async () => await client.runs.cancel(runId));
 }
 
 export async function getRunEvents(runId: string, after?: number | null) {
   const client = getClient();
-  return await client.runs.events(runId, { after: after ?? undefined, limit: 200 });
+  return await withRateLimitRetry("run.events", async () =>
+    await client.runs.events(runId, { after: after ?? undefined, limit: 200 }),
+  );
 }
 
 /**
@@ -174,12 +228,13 @@ export async function getRunEvents(runId: string, after?: number | null) {
 export async function drainRunEvents(
   runId: string,
   after?: number | null,
+  fetchPage: (runId: string, cursor?: number | null) => Promise<unknown> = getRunEvents,
 ): Promise<{ events: any[]; nextAfter: number | null }> {
   let cursor: number | null | undefined = after ?? null;
   const out: any[] = [];
   let lastNext: number | null = typeof after === "number" ? after : null;
-  for (let i = 0; i < 20; i++) {
-    const page = await getRunEvents(runId, cursor ?? undefined);
+  while (true) {
+    const page = await fetchPage(runId, cursor ?? undefined);
     const events = Array.isArray((page as any)?.events) ? (page as any).events : Array.isArray(page) ? page : [];
     out.push(...events);
     const nextAfterRaw = (page as any)?.nextAfter ?? (page as any)?.next_after ?? null;
@@ -196,8 +251,9 @@ export async function drainRunEvents(
 
 export async function queueSessionMessage(sessionId: string, text: string, interrupt = false) {
   const client = getClient();
-  // v4 SDK: sessions.sendMessage(sessionId, { text, interrupt })
-  return await client.sessions.sendMessage(sessionId, { text, interrupt } as any);
+  return await withRateLimitRetry("session.sendMessage", async () =>
+    await client.sessions.sendMessage(sessionId, { text, interrupt } as any),
+  );
 }
 
 export type WorkspaceFileEntry = {
@@ -230,16 +286,22 @@ function normalizeFileList(listing: any): WorkspaceFileList {
 
 export async function listWorkspaceFiles(workspaceId: string, includeUrls = true): Promise<WorkspaceFileList> {
   const client = getClient();
-  return normalizeFileList(await client.workspaces.files(workspaceId, { includeUrls }));
+  return normalizeFileList(
+    await withRateLimitRetry("workspace.files", async () =>
+      await client.workspaces.files(workspaceId, { includeUrls }),
+    ),
+  );
 }
 
 export async function listAllWorkspaceFiles(workspaceId: string, includeUrls = true): Promise<WorkspaceFileEntry[]> {
   const client = getClient();
   const all: WorkspaceFileEntry[] = [];
   let cursor: string | null | undefined = undefined;
-  for (let i = 0; i < 50; i++) {
+  while (true) {
     const page = normalizeFileList(
-      await client.workspaces.files(workspaceId, { includeUrls, cursor: cursor ?? undefined, limit: 100 }),
+      await withRateLimitRetry("workspace.files", async () =>
+        await client.workspaces.files(workspaceId, { includeUrls, cursor: cursor ?? undefined, limit: 100 }),
+      ),
     );
     all.push(...page.files);
     if (!page.hasMore || !page.nextCursor) break;
@@ -255,10 +317,12 @@ export async function createWorkspaceUploadUrls(args: {
   allowOverrides?: boolean;
 }) {
   const client = getClient();
-  return await client.workspaces.uploadFiles(args.workspaceId, {
-    files: args.files.map((f) => ({ name: f.name, contentType: f.contentType, size: f.size })) as any,
-    allowOverrides: args.allowOverrides ?? true,
-  } as any);
+  return await withRateLimitRetry("workspace.uploadFiles", async () =>
+    await client.workspaces.uploadFiles(args.workspaceId, {
+      files: args.files.map((f) => ({ name: f.name, contentType: f.contentType, size: f.size })) as any,
+      allowOverrides: args.allowOverrides ?? true,
+    } as any),
+  );
 }
 
 function filePathOf(f: WorkspaceFileEntry): string {
@@ -270,38 +334,47 @@ function fileUrlOf(f: WorkspaceFileEntry): string | undefined {
 }
 
 async function fetchBytes(url: string, timeoutMs = 90_000): Promise<Uint8Array> {
-  const controller = new AbortController();
-  const t = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) {
-      const err: any = new Error(`Download failed (${res.status})`);
-      err.status = res.status;
-      throw err;
+  for (let attempt = 0; ; attempt++) {
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (res.status === 429 && attempt < RATE_LIMIT_MAX_RETRIES) {
+        const waitMs = retryAfterHeaderMs(res.headers.get("Retry-After"));
+        await sleep(waitMs);
+        continue;
+      }
+      if (!res.ok) {
+        const err: any = new Error(`Download failed (${res.status})`);
+        err.status = res.status;
+        throw err;
+      }
+      return new Uint8Array(await res.arrayBuffer());
+    } finally {
+      clearTimeout(t);
     }
-    return new Uint8Array(await res.arrayBuffer());
-  } finally {
-    clearTimeout(t);
   }
 }
 
 /**
- * Download files from a BU workspace with tolerance for slow networks and
- * v4 workspace presigned URL expiry (~60s): re-lists (all pages) to refresh
- * URLs and retries for up to ~5 minutes. No browser-downloads fallback.
+ * Download files from a BU workspace. A completed run has final files, so an
+ * empty workspace returns immediately. Retry only found files with expired URLs.
  */
 export async function downloadWorkspaceFilesTolerant(args: {
   workspaceId: string;
   deadlineMs?: number;
   pathHints?: string[]; // optional substrings to prefer/filter
+  listFiles?: (workspaceId: string, includeUrls?: boolean) => ReturnType<typeof listAllWorkspaceFiles>;
+  fetchFile?: typeof fetchBytes;
 }): Promise<Array<{ path: string; bytes: Uint8Array; size: number }>> {
   const deadlineAt = Date.now() + (args.deadlineMs ?? DOWNLOAD_URL_TOLERANCE_MS);
+  const listFiles = args.listFiles ?? listAllWorkspaceFiles;
+  const fetchFile = args.fetchFile ?? fetchBytes;
   let lastError: unknown = null;
 
   while (Date.now() < deadlineAt) {
     try {
-      // Refresh by relisting all pages with fresh URLs each attempt.
-      const files = await listAllWorkspaceFiles(args.workspaceId, true);
+      const files = await listFiles(args.workspaceId, true);
       let candidates = files.filter((f) => filePathOf(f));
       if (args.pathHints && args.pathHints.length > 0) {
         const hinted = candidates.filter((f) =>
@@ -309,45 +382,41 @@ export async function downloadWorkspaceFilesTolerant(args: {
         );
         if (hinted.length > 0) candidates = hinted;
       }
-      // Prefer spreadsheets when hints/candidates include mixed types.
       const spreadsheets = candidates.filter((f) => /\.(xlsx|xls|csv)$/i.test(filePathOf(f)));
       if (spreadsheets.length > 0) candidates = spreadsheets;
 
-      if (candidates.length === 0) {
-        lastError = new Error("No files found in Browser Use workspace yet");
-      } else {
-        const fetched = await Promise.all(
-          candidates.map(async (f) => {
-            const url = fileUrlOf(f);
-            if (!url) {
-              return {
-                error: new Error(
-                  `No download URL for workspace file ${filePathOf(f)}`,
-                ) as unknown,
-              };
-            }
-            try {
-              return { bytes: await fetchBytes(url, 90_000) };
-            } catch (e: any) {
-              return { error: e as unknown };
-            }
-          }),
-        );
-        const results: Array<{ path: string; bytes: Uint8Array; size: number }> = [];
-        let allOk = true;
-        for (const [index, f] of candidates.entries()) {
-          const outcome = fetched[index]!;
-          if ("error" in outcome) {
-            allOk = false;
-            lastError = outcome.error;
-            // URL may have expired (~60s) or network failed; refresh by relist next loop.
-          } else {
-            const path = filePathOf(f);
-            results.push({ path, bytes: outcome.bytes, size: outcome.bytes.byteLength });
+      if (candidates.length === 0) return [];
+
+      const fetched = await Promise.all(
+        candidates.map(async (f) => {
+          const url = fileUrlOf(f);
+          if (!url) {
+            return {
+              error: new Error(
+                `No download URL for workspace file ${filePathOf(f)}`,
+              ) as unknown,
+            };
           }
+          try {
+            return { bytes: await fetchFile(url, 90_000) };
+          } catch (e: any) {
+            return { error: e as unknown };
+          }
+        }),
+      );
+      const results: Array<{ path: string; bytes: Uint8Array; size: number }> = [];
+      let allOk = true;
+      for (const [index, f] of candidates.entries()) {
+        const outcome = fetched[index]!;
+        if ("error" in outcome) {
+          allOk = false;
+          lastError = outcome.error;
+        } else {
+          const path = filePathOf(f);
+          results.push({ path, bytes: outcome.bytes, size: outcome.bytes.byteLength });
         }
-        if (allOk && results.length > 0) return results;
       }
+      if (allOk && results.length > 0) return results;
     } catch (e) {
       lastError = e;
     }

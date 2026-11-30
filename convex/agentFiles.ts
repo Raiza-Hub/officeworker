@@ -6,7 +6,7 @@ import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { internalAction } from "./_generated/server";
+import { internalAction, type ActionCtx } from "./_generated/server";
 import type { FileOwner } from "./agentFilesDb";
 import { createR2Client, getR2Config } from "./r2";
 import { spreadsheetToText } from "./chatActions";
@@ -63,8 +63,34 @@ function readErrorMessage(name: string): string {
   return `${name} is not a parseable/readable text or spreadsheet file. Ask the teacher to provide a readable export if needed; do not guess.`;
 }
 
-// read_file: parseable workspace files → text for the agent to understand/act on.
-// PDFs/images should be attached in chat for direct multimodal understanding.
+function guessContentType(name: string): string {
+  if (/\.xlsx$/i.test(name)) return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  if (/\.xls$/i.test(name)) return "application/vnd.ms-excel";
+  if (/\.(csv|tsv)$/i.test(name)) return "text/csv";
+  return "application/octet-stream";
+}
+
+type TargetSessionResult =
+  | { ok: true; sessionId: Id<"browserUseSessions"> | null }
+  | { ok: false; error: string };
+
+async function resolveTargetSession(
+  ctx: Pick<ActionCtx, "runQuery">,
+  args: { sessionId?: string; threadId?: string; userId: Id<"users"> },
+  owner: FileOwner,
+): Promise<TargetSessionResult> {
+  if (!args.sessionId) return { ok: true, sessionId: null };
+  const session = (await ctx.runQuery(internal.agentFilesDb.getBrowserSessionForUser, {
+    sessionId: args.sessionId,
+    userId: args.userId,
+  })) as { _id: Id<"browserUseSessions"> } | null;
+  if (!session) return { ok: false, error: "Browser session not found in your workspace." };
+  if (owner?.kind === "browserFile" && owner.sessionId !== session._id) {
+    return { ok: false, error: "That file belongs to a different Browser Use session." };
+  }
+  return { ok: true, sessionId: session._id };
+}
+
 export const readFileAction = internalAction({
   args: { key: v.string(), name: v.optional(v.string()), userId: v.id("users") },
   handler: async (ctx, args): Promise<string> => {
@@ -90,10 +116,6 @@ export const readFileAction = internalAction({
   },
 });
 
-// edit_file: generic A1-notation cell edits on xlsx/csv.
-// With a submissionId the result becomes the submission's upload candidate and
-// the submission moves to awaiting_review — nothing uploads to the portal until
-// the teacher explicitly approves. Without one, a versioned copy is written.
 export const editFileAction = internalAction({
   args: {
     key: v.string(),
@@ -105,7 +127,8 @@ export const editFileAction = internalAction({
     ),
     name: v.optional(v.string()),
     userId: v.id("users"),
-    submissionId: v.optional(v.string()),
+    sessionId: v.optional(v.string()),
+    threadId: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<string> => {
     if (args.edits.length === 0) return "No edits provided.";
@@ -123,11 +146,9 @@ export const editFileAction = internalAction({
     if (owner === null) {
       return "Access denied: that file is not in your workspace.";
     }
-    if (args.submissionId !== undefined) {
-      if (owner.kind !== "submission" || owner.submissionId !== args.submissionId) {
-        return "That file does not belong to the given submission.";
-      }
-    }
+
+    const target = await resolveTargetSession(ctx, args, owner);
+    if (!target.ok) return target.error;
 
     const name = baseName(args.key, args.name);
     const isCsv = /\.(csv|tsv)$/i.test(name);
@@ -137,7 +158,8 @@ export const editFileAction = internalAction({
     }
 
     const bytes = await r2Get(args.key);
-    const submissionEdit = args.submissionId !== undefined;
+    let written: Uint8Array;
+    let contentType: string;
 
     if (isXlsx) {
       const workbook = new ExcelJS.Workbook();
@@ -154,118 +176,54 @@ export const editFileAction = internalAction({
         sheet.getRow(rowNumber).getCell(column).value = edit.value;
         sheet.getRow(rowNumber).commit();
       }
-      const written = new Uint8Array(await workbook.xlsx.writeBuffer());
-
-      if (submissionEdit) {
-        const submissionId = args.submissionId as Id<"submissions">;
-        const candidateKey = `submissions/${submissionId}/candidates/${Date.now()}-${name}`;
-        await r2Put(
-          candidateKey,
-          written,
-          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        );
-        await ctx.runMutation(internal.submissions.updateSubmission, {
-          submissionId,
-          status: "awaiting_review",
-          edits: args.edits,
-          uploadCandidate: { key: candidateKey, name, size: written.length },
-          auditEvent: "upload_candidate_prepared",
-          auditDetail: { edits: args.edits, key: candidateKey, name },
-        });
-        return `Applied ${args.edits.length} cell edit(s) to ${name} and saved it as the upload candidate. The submission is awaiting explicit teacher approval — do not upload until they approve.`;
+      written = new Uint8Array(await workbook.xlsx.writeBuffer());
+      contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    } else {
+      const parsed = Papa.parse<string[]>(Buffer.from(bytes).toString("utf8"), {
+        skipEmptyLines: false,
+      });
+      const rows = parsed.data.map((row) => (row ?? []).map((cell) => String(cell ?? "")));
+      for (const edit of args.edits) {
+        const letters = edit.cell.replace(/[0-9]/g, "").toUpperCase();
+        const rowNumber = Number(edit.cell.replace(/[^0-9]/g, ""));
+        let column = 0;
+        for (const char of letters) column = column * 26 + (char.charCodeAt(0) - 64);
+        const rowIndex = rowNumber - 1;
+        const colIndex = column - 1;
+        while (rows.length <= rowIndex) rows.push([]);
+        const row = rows[rowIndex];
+        while (row.length <= colIndex) row.push("");
+        row[colIndex] = edit.value === null ? "" : String(edit.value);
       }
-
-      const dot = name.lastIndexOf(".");
-      const stem = dot > 0 ? name.slice(0, dot) : name;
-      const ext = dot > 0 ? name.slice(dot) : "";
-      const editedName = `${stem}-edited-${Date.now()}${ext}`;
-      const baseDir = args.key.split("/").slice(0, -1).join("/");
-      const newKey = `${baseDir}/${editedName}`.replace(/^\/+/, "");
-      await r2Put(
-        newKey,
-        written,
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      );
-      if (owner.kind === "document") {
-        await ctx.runMutation(internal.agentFilesDb.registerEditedDocument, {
-          userId: args.userId,
-          storageKey: newKey,
-          originalKey: args.key,
-          name: editedName,
-          size: written.length,
-        });
-      }
-      return `Applied ${args.edits.length} cell edit(s). Saved as a new copy: ${editedName} (key: ${newKey}). The original file is unchanged.`;
+      written = new TextEncoder().encode(Papa.unparse(rows));
+      contentType = "text/csv";
     }
 
-    // CSV/TSV path: parse → apply → stringify.
-    const parsed = Papa.parse<string[]>(Buffer.from(bytes).toString("utf8"), {
-      skipEmptyLines: false,
+    const ownerRef =
+      owner.kind === "browserFile"
+        ? ({ kind: "browserFile", fileId: owner.fileId } as const)
+        : owner.kind === "document"
+          ? ({ kind: "document", fileId: owner.fileId } as const)
+          : ({ kind: "fileUpload", fileId: owner.fileId } as const);
+    await r2Put(args.key, written, contentType);
+    await ctx.runMutation(internal.agentFilesDb.patchFileAfterEdit, {
+      owner: ownerRef,
+      size: written.length,
+      mediaType: contentType,
     });
-    const rows = parsed.data.map((row) => (row ?? []).map((cell) => String(cell ?? "")));
-    for (const edit of args.edits) {
-      const letters = edit.cell.replace(/[0-9]/g, "").toUpperCase();
-      const rowNumber = Number(edit.cell.replace(/[^0-9]/g, ""));
-      let column = 0;
-      for (const char of letters) column = column * 26 + (char.charCodeAt(0) - 64);
-      const rowIndex = rowNumber - 1;
-      const colIndex = column - 1;
-      while (rows.length <= rowIndex) rows.push([]);
-      const row = rows[rowIndex];
-      while (row.length <= colIndex) row.push("");
-      row[colIndex] = edit.value === null ? "" : String(edit.value);
-    }
-    const csvText = Papa.unparse(rows);
-    const written = new TextEncoder().encode(csvText);
-
-    if (submissionEdit) {
-      const submissionId = args.submissionId as Id<"submissions">;
-      const candidateKey = `submissions/${submissionId}/candidates/${Date.now()}-${name}`;
-      await r2Put(candidateKey, written, "text/csv");
-      await ctx.runMutation(internal.submissions.updateSubmission, {
-        submissionId,
-        status: "awaiting_review",
-        edits: args.edits,
-        uploadCandidate: { key: candidateKey, name, size: written.length },
-        auditEvent: "upload_candidate_prepared",
-        auditDetail: { edits: args.edits, key: candidateKey, name },
-      });
-      return `Applied ${args.edits.length} cell edit(s) to ${name} and saved it as the upload candidate. The submission is awaiting explicit teacher approval — do not upload until they approve.`;
-    }
-
-    const dot = name.lastIndexOf(".");
-    const stem = dot > 0 ? name.slice(0, dot) : name;
-    const ext = dot > 0 ? name.slice(dot) : "";
-    const editedName = `${stem}-edited-${Date.now()}${ext}`;
-    const baseDir = args.key.split("/").slice(0, -1).join("/");
-    const newKey = `${baseDir}/${editedName}`.replace(/^\/+/, "");
-    await r2Put(newKey, written, "text/csv");
-    if (owner.kind === "document") {
-      await ctx.runMutation(internal.agentFilesDb.registerEditedDocument, {
-        userId: args.userId,
-        storageKey: newKey,
-        originalKey: args.key,
-        name: editedName,
-        size: written.length,
-      });
-    }
-    return `Applied ${args.edits.length} cell edit(s). Saved as a new copy: ${editedName} (key: ${newKey}). The original file is unchanged.`;
+    return `Applied ${args.edits.length} cell edit(s) to ${name}. The previewed file was updated.`;
   },
 });
 
 export const setUploadCandidateAction = internalAction({
   args: {
-    submissionId: v.string(),
     key: v.string(),
     userId: v.id("users"),
+    sessionId: v.optional(v.string()),
+    threadId: v.optional(v.string()),
     name: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<string> => {
-    const state = await ctx.runQuery(internal.agentFilesDb.getSubmissionState, {
-      submissionId: args.submissionId,
-      userId: args.userId,
-    });
-    if (!state) return "Submission not found in your workspace.";
     const owner = (await ctx.runQuery(internal.agentFilesDb.resolveFileOwnership, {
       key: args.key,
       userId: args.userId,
@@ -273,17 +231,28 @@ export const setUploadCandidateAction = internalAction({
     if (owner === null) {
       return "Access denied: that file is not in your workspace.";
     }
-    if (owner.kind === "submission" && owner.submissionId !== args.submissionId) {
-      return "That file belongs to a different submission. Choose a file from this submission or your workspace documents.";
-    }
+
+    const target = await resolveTargetSession(ctx, args, owner);
+    if (!target.ok) return target.error;
+
     const name = baseName(args.key, args.name);
-    await ctx.runMutation(internal.submissions.updateSubmission, {
-      submissionId: args.submissionId as Id<"submissions">,
-      status: "awaiting_review",
-      uploadCandidate: { key: args.key, name },
-      auditEvent: "upload_candidate_set",
-      auditDetail: { key: args.key, name },
+    const file =
+      owner.kind === "browserFile"
+        ? ((await ctx.runQuery(internal.browserUseRuns.getFileInternal, {
+            fileId: owner.fileId,
+          })) as { size?: number; mediaType?: string } | null)
+        : null;
+    await ctx.runMutation(internal.browserUseRuns.prepareUploadCandidate, {
+      userId: args.userId,
+      threadId: args.threadId,
+      sessionId:
+        target.sessionId ??
+        (owner !== null && owner.kind === "browserFile" ? owner.sessionId : undefined),
+      key: args.key,
+      name,
+      size: file?.size,
+      mediaType: file?.mediaType ?? (guessContentType(name) === "application/octet-stream" ? undefined : guessContentType(name)),
     });
-    return `Upload candidate set to ${name} (${args.key}). The submission is awaiting explicit teacher approval — do not upload until they approve.`;
+    return `Upload candidate set to ${name}. The teacher can approve it with Proceed in Files.`;
   },
 });

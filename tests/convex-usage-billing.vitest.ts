@@ -250,19 +250,26 @@ describe("usage billing convex seams", () => {
         });
       }
 
-      await ctx.db.insert("submissions", {
+      const sessionId = await ctx.db.insert("browserUseSessions", {
         userId,
         adapterId: "test",
         portalUrl: "https://example.com",
         threadId: "thread-1",
         goal: "Test browser use",
-        status: "done",
-        browserJob: {
-          provider: "browser_use",
-          intent: "Test browser use",
-          reservationId: browserReservationId,
-        },
-        files: { inputs: [], outputs: [] },
+        status: "completed",
+        createdAt: now,
+        updatedAt: now,
+      });
+      await ctx.db.insert("browserUseRuns", {
+        userId,
+        threadId: "thread-1",
+        sessionId,
+        providerRunId: "browser-run-1",
+        intent: "portal_task",
+        phase: "completed",
+        status: "completed",
+        reservationId: browserReservationId,
+        startedAt: now,
         createdAt: now,
         updatedAt: now,
       });

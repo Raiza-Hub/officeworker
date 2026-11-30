@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { AgentChatConversation } from "@/components/agent/agent-chat-conversation";
 import { AgentChatEmptyState } from "@/components/agent/agent-chat-empty-state";
 import { AgentChatHeader } from "@/components/agent/agent-chat-header";
@@ -33,7 +33,6 @@ import {
 
 export function AgentChat({ threadId: threadIdProp }: { threadId?: string }) {
   const core = useAgentChatCore(threadIdProp);
-  const [highlightPrefix, setHighlightPrefix] = useState<string | null>(null);
   const composerTextareaRef = useRef<HTMLTextAreaElement>(null);
   const focusComposer = useCallback(() => {
     requestAnimationFrame(() => {
@@ -61,6 +60,14 @@ export function AgentChat({ threadId: threadIdProp }: { threadId?: string }) {
   );
   const visibleResults = useVisibleResults(results, core.editing);
   const timingByPromptId = useTurnTimingMap(turnTimings);
+  const optimisticTiming = core.optimisticFirstMessage?.messageId
+    ? timingByPromptId.get(core.optimisticFirstMessage.messageId)
+    : undefined;
+  const canResolveOptimistic = Boolean(
+    core.optimisticFirstMessage?.messageId &&
+      optimisticTiming &&
+      optimisticTiming.status !== "running",
+  );
   const resultsByOrder = useMemo(
     () => getResultsByOrder(visibleResults),
     [visibleResults],
@@ -81,14 +88,19 @@ export function AgentChat({ threadId: threadIdProp }: { threadId?: string }) {
       setAttachments: core.setAttachments,
       activeTurn: activeTurn,
     });
-  const { handleStop, handleSubmit } = createAgentChatSendActions({
+  const { handleStop, handleSubmit, handleRegenerate } = createAgentChatSendActions({
     activeTurn: activeTurn,
     effectiveThreadId: core.effectiveThreadId,
     isStopping: core.isStopping,
+    isSubmitting: core.isSubmitting,
     setIsStopping: core.setIsStopping,
+    setRegeneratingPromptId: core.setRegeneratingPromptId,
     cancelGeneration: core.cancelGeneration,
+    regenerateReply: core.regenerateReply,
     prompt: core.prompt,
     attachments: core.attachments,
+    fileEditTarget: core.fileEditTarget,
+    setFileEditTarget: core.setFileEditTarget,
     editing: core.editing,
     isNewChat: core.isNewChat,
     ensureDraft: core.ensureDraft,
@@ -120,7 +132,7 @@ export function AgentChat({ threadId: threadIdProp }: { threadId?: string }) {
     startEdit,
     cancelEdit,
     setPrompt: core.setPrompt,
-    setHighlightPrefix,
+    setFileEditTarget: core.setFileEditTarget,
     focusComposer,
   });
 
@@ -128,10 +140,10 @@ export function AgentChat({ threadId: threadIdProp }: { threadId?: string }) {
     <AgentChatNotices
       editing={core.editing}
       notice={core.notice}
-      fileEditPrefix={highlightPrefix}
+      editingFileName={core.fileEditTarget?.name ?? null}
       onCancelEdit={cancelEdit}
       onDismissNotice={() => core.setNotice(null)}
-      onDismissFileEdit={() => setHighlightPrefix(null)}
+      onDismissFileEdit={() => core.setFileEditTarget(null)}
     />
   );
   const composer = (
@@ -140,13 +152,9 @@ export function AgentChat({ threadId: threadIdProp }: { threadId?: string }) {
       value={core.prompt}
       onChange={(value) => {
         core.setPrompt(value);
-        setHighlightPrefix((current) =>
-          current && value.startsWith(current) ? current : null,
-        );
         if (core.notice) core.setNotice(null);
       }}
       onSubmit={() => {
-        setHighlightPrefix(null);
         handleSubmit();
       }}
       isSubmitting={core.isSubmitting}
@@ -191,7 +199,10 @@ export function AgentChat({ threadId: threadIdProp }: { threadId?: string }) {
                   resultsByOrder={resultsByOrder}
                   userOrders={userOrders}
                   onOptimisticResolved={handleOptimisticResolved}
+                  canResolveOptimistic={canResolveOptimistic}
                   onPreview={core.setPreviewAttachment}
+                  onRegenerate={handleRegenerate}
+                  regeneratingPromptId={core.regeneratingPromptId}
                   notice={noticeNode}
                   composer={composer}
                 />

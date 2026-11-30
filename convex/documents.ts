@@ -45,6 +45,11 @@ export const createDocument = mutation({
   handler: async (ctx, { name, type, size, storageKey }) => {
     const ownerId = await getAuthUserId(ctx);
     if (ownerId === null) throw new Error("Not authenticated");
+    const existing = await ctx.db
+      .query("documents")
+      .withIndex("by_storage_key", (q) => q.eq("storageKey", storageKey))
+      .unique();
+    if (existing) throw new Error("Storage key already in use");
     return await ctx.db.insert("documents", {
       name,
       type,
@@ -101,6 +106,11 @@ export const setDocumentStorageKey = mutation({
     const document = await ctx.db.get(id);
     if (document === null) throw new Error("Document not found");
     if (document.ownerId !== ownerId) throw new Error("Not authorized");
+    const existing = await ctx.db
+      .query("documents")
+      .withIndex("by_storage_key", (q) => q.eq("storageKey", storageKey))
+      .unique();
+    if (existing && existing._id !== id) throw new Error("Storage key already in use");
     await ctx.db.patch(id, { storageKey });
   },
 });
@@ -110,12 +120,11 @@ export const getOwnedIdByStorageKey = query({
   handler: async (ctx, { storageKey }) => {
     const ownerId = await getAuthUserId(ctx);
     if (ownerId === null) return null;
-    const documents = await ctx.db
+    const document = await ctx.db
       .query("documents")
-      .withIndex("by_owner", (q) => q.eq("ownerId", ownerId))
-      .filter((q) => q.eq(q.field("storageKey"), storageKey))
-      .take(1);
-    return documents[0]?._id ?? null;
+      .withIndex("by_storage_key", (q) => q.eq("storageKey", storageKey))
+      .unique();
+    return document?.ownerId === ownerId ? document._id : null;
   },
 });
 
