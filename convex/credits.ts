@@ -11,6 +11,7 @@ import {
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   BILLING_CONFIG,
+  billingOperationValidator,
   computeSettlement,
   koboToNaira,
   usdForKobo,
@@ -92,7 +93,6 @@ export async function ensureActiveBillingCore(
     holdSafetyFactor: BILLING_CONFIG.holdSafetyFactor,
     browserUseMaxCostUsd: BILLING_CONFIG.browserUseMaxCostUsd,
     chatTurnCapKobo: BILLING_CONFIG.chatTurnCapKobo,
-    titleCapKobo: BILLING_CONFIG.titleCapKobo,
     customToolCapKobo: BILLING_CONFIG.customToolCapKobo,
     pdfCapKobo: BILLING_CONFIG.pdfCapKobo,
     activeFxRateId: seedId,
@@ -195,7 +195,7 @@ export async function creditWalletKobo(
 export type ReserveCreditsArgs = {
   userId: Id<"users">;
   key: string;
-  operation: string;
+  operation: BillingOperation;
   amountKobo: number;
   scopeKey?: string;
   metadata?: unknown;
@@ -245,7 +245,7 @@ export async function reserveCreditsCore(
     const id = await ctx.db.insert("usageReservations", {
       userId: args.userId,
       key: args.key,
-      operation: args.operation as BillingOperation,
+      operation: args.operation,
       scopeKey: args.scopeKey,
       amountKobo: args.amountKobo,
       usdToNgn: fxRate.usdToNgn,
@@ -283,7 +283,7 @@ export const reserveCredits = internalMutation({
   args: {
     userId: v.id("users"),
     key: v.string(),
-    operation: v.string(),
+    operation: billingOperationValidator,
     amountKobo: v.number(),
     scopeKey: v.optional(v.string()),
     metadata: v.optional(v.any()),
