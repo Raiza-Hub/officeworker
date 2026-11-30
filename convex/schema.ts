@@ -1,51 +1,27 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { authTables } from "@convex-dev/auth/server";
+import { billingOperationValidator } from "../lib/billing";
 
-const submissionStatus = v.union(
-  v.literal("preparing"),
-  v.literal("awaiting_review"),
-  v.literal("login_failed"),
-  v.literal("submitting"),
-  v.literal("done"),
+const browserSessionStatus = v.union(
+  v.literal("running"),
+  v.literal("completed"),
   v.literal("failed"),
   v.literal("cancelled"),
 );
 
-const browserJobValidator = v.object({
-  provider: v.literal("browser_use"),
-  intent: v.string(),
-  phase: v.optional(v.string()),
-  status: v.optional(v.string()),
-  runId: v.optional(v.string()),
-  sessionId: v.optional(v.string()),
-  workspaceId: v.optional(v.string()),
-  profileId: v.optional(v.string()),
-  lastEventCursor: v.optional(v.number()),
-  lastSyncedAt: v.optional(v.number()),
-  keepAliveUntil: v.optional(v.number()),
-  attempts: v.optional(v.number()),
-  lastError: v.optional(v.string()),
-  resultSummary: v.optional(v.string()),
-  syncDisabled: v.optional(v.boolean()),
-  reservationId: v.optional(v.id("usageReservations")),
-  providerCostUsd: v.optional(v.number()),
-  billingSettled: v.optional(v.boolean()),
-});
+const browserFileKind = v.union(
+  v.literal("input"),
+  v.literal("output"),
+  v.literal("upload_candidate"),
+);
 
-const artifactFileValidator = v.object({
-  key: v.string(),
-  name: v.string(),
-  size: v.optional(v.number()),
-  sourcePath: v.optional(v.string()),
-});
-
-const billingOperation = v.union(
-  v.literal("chat"),
-  v.literal("title"),
-  v.literal("pdf"),
-  v.literal("browser_use"),
-  v.literal("custom_tool"),
+const browserFileStatus = v.union(
+  v.literal("available"),
+  v.literal("preparing"),
+  v.literal("uploading"),
+  v.literal("cancelled"),
+  v.literal("completed"),
 );
 
 const reservationStatus = v.union(
@@ -140,7 +116,6 @@ export default defineSchema({
     holdSafetyFactor: v.number(),
     browserUseMaxCostUsd: v.number(),
     chatTurnCapKobo: v.number(),
-    titleCapKobo: v.number(),
     customToolCapKobo: v.number(),
     pdfCapKobo: v.number(),
     activeFxRateId: v.optional(v.id("fxRates")),
@@ -177,7 +152,7 @@ export default defineSchema({
   usageReservations: defineTable({
     userId: v.id("users"),
     key: v.string(),
-    operation: billingOperation,
+    operation: billingOperationValidator,
     scopeKey: v.optional(v.string()),
     amountKobo: v.number(),
     usdToNgn: v.number(),
@@ -199,7 +174,7 @@ export default defineSchema({
   usageEvents: defineTable({
     userId: v.id("users"),
     reservationId: v.id("usageReservations"),
-    operation: billingOperation,
+    operation: billingOperationValidator,
     providerCostUsd: v.number(),
     usdToNgn: v.number(),
     markupPct: v.number(),
@@ -259,10 +234,22 @@ export default defineSchema({
     sizeBucket: v.optional(v.string()),
   })
     .index("by_owner", ["ownerId"])
+    .index("by_storage_key", ["storageKey"])
     .searchIndex("search_name", {
       searchField: "name",
       filterFields: ["ownerId", "kind", "sizeBucket", "status"],
     }),
+
+  fileUploads: defineTable({
+    ownerId: v.id("users"),
+    storageKey: v.string(),
+    name: v.string(),
+    mediaType: v.optional(v.string()),
+    size: v.optional(v.number()),
+    createdAt: v.number(),
+  })
+    .index("by_owner_key", ["ownerId", "storageKey"])
+    .index("by_key", ["storageKey"]),
 
   // Teacher portal connection (generic, any portal URL/account).
   // `ciphertext` = encrypted portal password (AES-256-GCM), key in ENCRYPTION_KEY.
@@ -284,55 +271,101 @@ export default defineSchema({
     lastError: v.optional(v.string()),
   }).index("by_user", ["userId"]),
 
-  submissions: defineTable({
+  browserUseSessions: defineTable({
     userId: v.id("users"),
-    adapterId: v.string(),
-    portalUrl: v.string(),
     threadId: v.optional(v.string()),
+    adapterId: v.optional(v.string()),
+    portalUrl: v.optional(v.string()),
     goal: v.string(),
-    status: submissionStatus,
-    edits: v.optional(
-      v.array(
-        v.object({
-          cell: v.string(),
-          value: v.union(v.string(), v.number(), v.null()),
-        }),
-      ),
+    status: browserSessionStatus,
+    providerSessionId: v.optional(v.string()),
+    workspaceId: v.optional(v.string()),
+    profileId: v.optional(v.string()),
+    lastRunId: v.optional(v.id("browserUseRuns")),
+    runStartClaim: v.optional(
+      v.object({
+        token: v.string(),
+        claimedAt: v.number(),
+        expiresAt: v.number(),
+      }),
     ),
-    browserJob: v.optional(browserJobValidator),
     error: v.optional(v.string()),
-    files: v.object({
-      inputs: v.array(artifactFileValidator),
-      outputs: v.array(artifactFileValidator),
-      uploadCandidate: v.optional(artifactFileValidator),
-    }),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_user", ["userId"])
-    .index("by_user_status", ["userId", "status"])
-    .index("by_thread", ["threadId"])
-    .index("by_thread_user", ["threadId", "userId"]),
+    .index("by_user_thread", ["userId", "threadId"])
+    .index("by_provider_session", ["providerSessionId"]),
 
-  submissionThreadActivity: defineTable({
+  browserUseRuns: defineTable({
     userId: v.id("users"),
-    threadId: v.string(),
-    visibleCount: v.number(),
-    awaitingCount: v.number(),
-    hasAwaitingReview: v.boolean(),
+    threadId: v.optional(v.string()),
+    sessionId: v.id("browserUseSessions"),
+    providerRunId: v.string(),
+    providerSessionId: v.optional(v.string()),
+    workspaceId: v.optional(v.string()),
+    profileId: v.optional(v.string()),
+    intent: v.string(),
+    phase: v.string(),
+    status: v.string(),
+    eventCursor: v.optional(v.number()),
+    lastSyncedAt: v.optional(v.number()),
+    keepAliveUntil: v.optional(v.number()),
+    resultSummary: v.optional(v.string()),
+    error: v.optional(v.string()),
+    syncDisabled: v.optional(v.boolean()),
+    reservationId: v.optional(v.id("usageReservations")),
+    providerCostUsd: v.optional(v.number()),
+    billingSettled: v.optional(v.boolean()),
+    outputIngestAttemptedAt: v.optional(v.number()),
+    uploadFileId: v.optional(v.id("browserUseFiles")),
+    promptMessageId: v.optional(v.string()),
+    startedAt: v.number(),
+    finishedAt: v.optional(v.number()),
+    createdAt: v.number(),
     updatedAt: v.number(),
   })
+    .index("by_session", ["sessionId"])
+    .index("by_provider_run", ["providerRunId"])
     .index("by_user_thread", ["userId", "threadId"])
-    .index("by_user_awaiting", ["userId", "hasAwaitingReview"]),
+    .index("by_status", ["status"])
+    .index("by_prompt", ["promptMessageId"]),
 
-  auditLog: defineTable({
-    submissionId: v.id("submissions"),
-    event: v.string(),
-    detail: v.optional(v.any()),
-    at: v.number(),
+  browserUseFiles: defineTable({
+    userId: v.id("users"),
+    threadId: v.optional(v.string()),
+    sessionId: v.id("browserUseSessions"),
+    runId: v.optional(v.id("browserUseRuns")),
+    promptMessageId: v.optional(v.string()),
+    key: v.string(),
+    name: v.string(),
+    size: v.optional(v.number()),
+    sourcePath: v.optional(v.string()),
+    kind: browserFileKind,
+    status: browserFileStatus,
+    mediaType: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
   })
-    .index("by_submission", ["submissionId"])
-    .index("by_time", ["at"]),
+    .index("by_session", ["sessionId"])
+    .index("by_run", ["runId"])
+    .index("by_user_thread", ["userId", "threadId"])
+    .index("by_key", ["key"])
+    .index("by_prompt", ["promptMessageId"]),
+
+  browserUseEvents: defineTable({
+    userId: v.id("users"),
+    threadId: v.optional(v.string()),
+    sessionId: v.id("browserUseSessions"),
+    runId: v.optional(v.id("browserUseRuns")),
+    cursor: v.optional(v.number()),
+    type: v.string(),
+    label: v.string(),
+    detail: v.optional(v.any()),
+    createdAt: v.number(),
+  })
+    .index("by_session", ["sessionId"])
+    .index("by_run", ["runId"]),
 
   threadActivity: defineTable({
     userId: v.id("users"),
@@ -353,6 +386,7 @@ export default defineSchema({
     name: v.string(),
     mediaType: v.string(),
     size: v.number(),
+    hidden: v.optional(v.boolean()),
   })
     .index("by_message", ["messageId"])
     .index("by_thread", ["threadId"]),

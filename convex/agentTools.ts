@@ -2,58 +2,6 @@ import { createTool } from "@convex-dev/agent";
 import { z } from "zod/v3";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { BILLING_CONFIG, holdForUsdCost, koboToNaira } from "../lib/billing";
-
-export const getConnectionStatusTool = createTool({
-  description:
-    "Check whether the teacher's portal account/workspace connection is linked. " +
-    "Returns connection status, linked portal email/URL, and Browser Use profile status. " +
-    "Use this before any portal task.",
-  inputSchema: z.object({}),
-  execute: async (ctx): Promise<string> => {
-    if (!ctx.userId) return "Not authenticated. Ask the teacher to sign in.";
-    const status = await ctx.runQuery(internal.workspace.getStatusByUserId, {
-      userId: ctx.userId as Id<"users">,
-    });
-    if (status === null) {
-      return "Disconnected: no portal account is linked to this workspace. Tell the teacher to open the workspace form and link their portal account (portal URL + login email).";
-    }
-    const profile = status.browserUseProfileId
-      ? `browser profile: ${status.browserUseProfileId} (${status.browserUseProfileStatus ?? "unknown"})`
-      : "browser profile: not created yet (will be created on first portal task)";
-    if (status.status === "connected") {
-      return `Connected as ${status.portalEmail} (${status.portalUrl}). ${profile}.`;
-    }
-    return `Connection error as ${status.portalEmail} (${status.portalUrl})${status.lastError ? `: ${status.lastError}` : ""}. ${profile}. Tell the teacher to update their workspace connection details if needed.`;
-  },
-});
-
-export const checkWalletBalanceTool = createTool({
-  description:
-    "Check the teacher's available wallet balance and the current estimated reserve for a portal task. " +
-    "Use this before creating a portal job that may lead to an upload.",
-  inputSchema: z.object({}),
-  execute: async (ctx): Promise<string> => {
-    if (!ctx.userId) return "Not authenticated. Ask the teacher to sign in.";
-    const fx = await ctx.runQuery(internal.credits.getActiveFx, {});
-    if (!fx) return "Billing rates are not ready. Try again in a moment.";
-    const requiredAmount = holdForUsdCost(
-      BILLING_CONFIG.browserUseMaxCostUsd,
-      fx,
-    );
-    const balance = await ctx.runQuery(internal.billing.checkBalanceByUserId, {
-      userId: ctx.userId as Id<"users">,
-      requiredAmount,
-    });
-    if (!balance.sufficient) {
-      if (balance.availableKobo <= 0) {
-        return "You’ve run out of credits. Add credits to continue this chat.";
-      }
-      return "You don’t have enough credits to complete this request. Add more credits to continue.";
-    }
-    return `Wallet check passed: ₦${koboToNaira(balance.availableKobo).toLocaleString()} available; the current estimated reserve is ₦${koboToNaira(balance.requiredAmount).toLocaleString()}.`;
-  },
-});
 
 const inputFileSchema = z.object({
   key: z.string(),
@@ -61,162 +9,263 @@ const inputFileSchema = z.object({
   size: z.number().optional(),
 });
 
-export const createPortalJobTool = createTool({
+const POLL_INTERVAL_MS = 4000;
+const MAX_RUN_WAIT_MS = 10 * 60 * 1000;
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const done = () => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      resolve();
+    };
+    const onAbort = () => {
+      clearTimeout(timer);
+      done();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function toErrorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export const browserUseTool = createTool({
   description:
-    "Create a generic portal submission/job and launch a Browser Use Cloud task for the teacher's goal. " +
-    "The goal and any relevant attached/uploaded files/parsed context should come from the user's prompt and available files (agent-judged). " +
-    "Portal login is attempted with stored credentials via secure secret bindings (best-effort, no live browser handoff). " +
-    "Use stageInputKeys to stage specific known input files into the Browser Use workspace (uploads/) before the run when needed for the task. " +
-    "Workspace is reused across runs for artifact handoff in the same submission chain.",
+    "Run Browser Use automation on the teacher's linked portal. " +
+    "Use this for every browser task, portal check, download, upload preparation, or chained browser step. " +
+    "Use goal for a new browser task and sessionId to continue an existing session. " +
+    "The tool starts the run, shows short progress updates while it runs, and stops the run if the teacher cancels or the wait expires. " +
+    "Return the tool result before giving a final answer about portal work.",
   inputSchema: z.object({
-    goal: z.string().describe("Natural-language goal/task to accomplish in the linked portal"),
+    goal: z.string().optional().describe("Natural-language goal for a new browser task"),
+    sessionId: z.string().optional().describe("Existing Browser Use session id for a continuation"),
     attachments: z
       .array(inputFileSchema)
       .optional()
-      .describe("Relevant R2 files/attachments known for this request (inputs/context)"),
+      .describe("Relevant workspace files or chat attachments for this task"),
     stageInputKeys: z
       .array(z.string())
       .optional()
-      .describe("R2 keys of input files to stage into the Browser Use workspace uploads/ before the run"),
+      .describe("R2 keys to stage into the Browser Use workspace before the run"),
     extraInstruction: z
       .string()
       .optional()
-      .describe("Optional additional instruction for this run (e.g. where to look, which file to use), derived from the prompt/files"),
+      .describe("Additional instruction for this run or continuation"),
   }),
-  execute: async (ctx, input): Promise<string> => {
-    if (!ctx.userId) return "Not authenticated.";
-    const status = await ctx.runQuery(internal.workspace.getStatusByUserId, {
-      userId: ctx.userId as Id<"users">,
-    });
-    if (!status || status.status !== "connected") {
-      return "Cannot start: no connected portal account is linked. Tell the teacher to open the workspace form and link their portal account.";
+  execute: async function* (ctx, input, options): AsyncGenerator<string> {
+    if (!ctx.userId) {
+      yield JSON.stringify({ error: "Not authenticated. Ask the teacher to sign in." });
+      return;
     }
-    const submissionId = await ctx.runMutation(internal.submissions.createSubmissionDraft, {
-      userId: ctx.userId as Id<"users">,
-      adapterId: status.adapterId,
-      portalUrl: status.portalUrl,
-      threadId: ctx.threadId,
-      goal: input.goal,
-      inputs: input.attachments ?? [],
-    });
-    await ctx.runAction(internal.browserUseJobs.startPortalJob, {
-      submissionId,
-      intent: "portal_task",
-      extraInstruction: input.extraInstruction,
-      stageInputKeys: input.stageInputKeys,
-    });
-    return `Portal job started (${submissionId}) on Browser Use Cloud for goal: "${input.goal}". ` +
-      `I’ll work on ${status.portalUrl} using secure secret-based login (best-effort, no live handoff) and sync progress/results via polling. ` +
-      `If an upload candidate is prepared, I’ll present it for your review and only upload after your explicit approval. ` +
-      `If automation can’t complete (e.g. login challenge or portal issue) or required info/target is ambiguous, I’ll report clearly and ask you.`;
-  },
-});
+    if (!input.goal?.trim() && !input.sessionId) {
+      yield JSON.stringify({ error: "Browser work needs a goal or an existing sessionId." });
+      return;
+    }
 
-export const continuePortalJobTool = createTool({
-  description:
-    "Continue a portal submission/job on the same Browser Use workspace/session chain with a new instruction " +
-    "(e.g. use ingested outputs, locate upload area, or upload a specific prepared file). " +
-    "Use for chained steps. Do not use to upload without an explicit teacher-approved upload candidate flow.",
-  inputSchema: z.object({
-    submissionId: z.string(),
-    extraInstruction: z.string().describe("Next instruction for the chained run, based on prompt/files/state"),
-    stageInputKeys: z.array(z.string()).optional(),
-  }),
-  execute: async (ctx, input): Promise<string> => {
-    if (!ctx.userId) return "Not authenticated.";
-    const submission = await ctx.runQuery(internal.submissions.getSubmissionByUserId, {
-      submissionId: input.submissionId as Id<"submissions">,
-      userId: ctx.userId as Id<"users">,
-    });
-    if (!submission) return "Submission not found in your workspace.";
-    await ctx.runAction(internal.browserUseJobs.startPortalJob, {
-      submissionId: input.submissionId as Id<"submissions">,
-      intent: submission.browserJob?.intent && submission.browserJob.intent !== "upload" ? submission.browserJob.intent : "portal_task",
-      extraInstruction: input.extraInstruction,
-      stageInputKeys: input.stageInputKeys,
-    });
-    return "Continued the portal job on the same workspace. I’ll sync progress/results via polling.";
-  },
-});
-
-export const getSubmissionsTool = createTool({
-  description:
-    "Get submissions. With submissionId, returns the full submission (goal, status, files with keys including outputs/uploadCandidate, edits, error, and Browser Use job state). " +
-    "Without submissionId, lists recent submissions.",
-  inputSchema: z.object({ submissionId: z.string().optional() }),
-  execute: async (ctx, input): Promise<string> => {
-    if (!ctx.userId) return "Not authenticated.";
-    if (input.submissionId) {
-      const submission = await ctx.runQuery(internal.submissions.getSubmissionByUserId, {
-        submissionId: input.submissionId as Id<"submissions">,
-        userId: ctx.userId as Id<"users">,
+    const userId = ctx.userId as Id<"users">;
+    const workspace = await ctx.runQuery(internal.workspace.getStatusByUserId, { userId });
+    if (!workspace || workspace.status !== "connected") {
+      yield JSON.stringify({
+        error:
+          "Cannot start browser work: no connected portal account is linked. Ask the teacher to open the workspace form and link the portal account.",
       });
-      if (!submission) return "Submission not found in your workspace.";
-      return JSON.stringify(
-        {
-          id: submission._id,
-          status: submission.status,
-          goal: submission.goal,
-          files: submission.files,
-          edits: submission.edits ?? [],
-          browserJob: submission.browserJob
-            ? {
-                provider: submission.browserJob.provider,
-                intent: submission.browserJob.intent,
-                phase: submission.browserJob.phase ?? null,
-                status: submission.browserJob.status ?? null,
-                runId: submission.browserJob.runId ?? null,
-                sessionId: submission.browserJob.sessionId ?? null,
-                workspaceId: submission.browserJob.workspaceId ?? null,
-                profileId: submission.browserJob.profileId ?? null,
-                lastSyncedAt: submission.browserJob.lastSyncedAt ?? null,
-                resultSummary: submission.browserJob.resultSummary ?? null,
-                lastError: submission.browserJob.lastError ?? null,
-              }
-            : null,
-          error: submission.error ?? null,
-        },
-        null,
-        2,
-      );
+      return;
     }
-    const submissions = await ctx.runQuery(internal.submissions.listSubmissionsByUserId, {
-      userId: ctx.userId as Id<"users">,
-    });
-    if (submissions.length === 0) return "No submissions yet.";
-    return submissions
-      .map((s) => {
-        const goal = s.goal.length > 80 ? `${s.goal.slice(0, 77)}...` : s.goal;
-        return `${s._id}: ${goal} — ${s.status}` +
-          `${s.error ? ` (${s.error})` : ""}` +
-          `${s.browserJob?.intent ? ` [job:${s.browserJob.intent}/${s.browserJob.status ?? "?"}]` : ""}`;
-      })
-      .join("\n");
-  },
-});
 
-export const syncSubmissionJobTool = createTool({
-  description:
-    "Request an immediate Browser Use job sync/poll for a submission to refresh status and results/artifacts.",
-  inputSchema: z.object({ submissionId: z.string() }),
-  execute: async (ctx, input): Promise<string> => {
-    if (!ctx.userId) return "Not authenticated.";
-    const submission = await ctx.runQuery(internal.submissions.getSubmissionByUserId, {
-      submissionId: input.submissionId as Id<"submissions">,
-      userId: ctx.userId as Id<"users">,
+    if (input.attachments && input.attachments.length > 0) {
+      for (const file of input.attachments) {
+        const owner = await ctx.runQuery(
+          internal.agentFilesDb.resolveFileOwnership,
+          { key: file.key, userId },
+        );
+        if (owner === null) {
+          yield JSON.stringify({
+            error: "Access denied: that file is not in your workspace.",
+          });
+          return;
+        }
+      }
+    }
+
+    let sessionId: Id<"browserUseSessions">;
+    if (input.sessionId) {
+      const session = await ctx.runQuery(internal.browserUseRuns.getSessionForUser, {
+        sessionId: input.sessionId as Id<"browserUseSessions">,
+        userId,
+      });
+      if (!session) {
+        yield JSON.stringify({ error: "Browser session not found in your workspace." });
+        return;
+      }
+      sessionId = session._id;
+    } else {
+      sessionId = await ctx.runMutation(internal.browserUseRuns.createSession, {
+        userId,
+        threadId: ctx.threadId,
+        adapterId: workspace.adapterId,
+        portalUrl: workspace.portalUrl,
+        goal: input.goal as string,
+      });
+    }
+
+    if (input.attachments && input.attachments.length > 0) {
+      await ctx.runMutation(internal.browserUseRuns.appendFiles, {
+        userId,
+        threadId: ctx.threadId,
+        sessionId,
+        kind: "input",
+        status: "available",
+        files: input.attachments.map((file) => ({
+          key: file.key,
+          name: file.name,
+          size: file.size,
+        })),
+      });
+    }
+
+    let started: {
+      runId: Id<"browserUseRuns">;
+      sessionId: Id<"browserUseSessions">;
+      providerRunId: string;
+    };
+    try {
+      started = await ctx.runAction(internal.browserUseJobs.startPortalJob, {
+        sessionId,
+        intent: "portal_task",
+        extraInstruction: input.extraInstruction,
+        stageInputKeys: input.stageInputKeys,
+      });
+    } catch (error) {
+      yield JSON.stringify({ error: `Browser Use could not start: ${toErrorText(error)}` });
+      return;
+    }
+
+    const stopRun = async () => {
+      try {
+        if (ctx.threadId) {
+          await ctx.runAction(internal.browserUseJobs.cancelActiveRunForThread, {
+            userId,
+            threadId: ctx.threadId,
+          });
+        } else {
+          await ctx.runAction(internal.browserUseJobs.cancelBrowserRun, {
+            runId: started.runId,
+          });
+        }
+      } catch {
+        return;
+      }
+    };
+
+    yield JSON.stringify({
+      progress: "Browser Use started.",
+      sessionId,
+      runId: started.runId,
+      providerRunId: started.providerRunId,
     });
-    if (!submission) return "Submission not found in your workspace.";
-    await ctx.runAction(internal.browserUseJobs.syncSubmissionJobNow, {
-      submissionId: input.submissionId as Id<"submissions">,
-    });
-    return "Sync requested. Check the submission again shortly for updated status/results.";
+
+    let lastProgress = "Browser Use started.";
+    const deadline = Date.now() + MAX_RUN_WAIT_MS;
+
+    while (true) {
+      if (options.abortSignal?.aborted) {
+        await stopRun();
+        yield JSON.stringify({
+          sessionId,
+          runId: started.runId,
+          status: "cancelled",
+          error: "Browser work was stopped.",
+        });
+        return;
+      }
+
+      let sync:
+        | { ok: false; reason: string }
+        | {
+            ok: true;
+            status: string;
+            terminal: boolean;
+            events?: Array<{ label?: string }>;
+            outputs?: Array<{ key: string; name: string }>;
+            resultSummary?: string;
+            error?: string;
+          };
+      try {
+        sync = await ctx.runAction(internal.browserUseJobs.syncRunOnce, {
+          runId: started.runId,
+        });
+      } catch {
+        yield JSON.stringify({
+          progress: "Browser Use status check failed. Retrying.",
+          sessionId,
+          runId: started.runId,
+        });
+        await sleep(POLL_INTERVAL_MS, options.abortSignal);
+        continue;
+      }
+
+      if (!sync.ok) {
+        yield JSON.stringify({
+          sessionId,
+          runId: started.runId,
+          status: "sync_failed",
+          error: `Browser Use status sync failed: ${sync.reason}`,
+        });
+        return;
+      }
+
+      const latestLabel = sync.events
+        ?.map((event) => event.label)
+        .filter((label): label is string => typeof label === "string")
+        .pop();
+      if (latestLabel && latestLabel !== lastProgress) {
+        lastProgress = latestLabel;
+        yield JSON.stringify({
+          progress: latestLabel,
+          sessionId,
+          runId: started.runId,
+          status: sync.status,
+        });
+      }
+
+      if (sync.terminal) {
+        yield JSON.stringify({
+          sessionId,
+          runId: started.runId,
+          status: sync.status,
+          outputs: sync.outputs ?? [],
+          resultSummary: sync.resultSummary,
+          ...(sync.error ? { error: sync.error } : {}),
+        });
+        return;
+      }
+
+      if (Date.now() >= deadline) {
+        await stopRun();
+        yield JSON.stringify({
+          sessionId,
+          runId: started.runId,
+          status: "cancelled",
+          error: "Browser Use took too long and was stopped.",
+        });
+        return;
+      }
+
+      await sleep(POLL_INTERVAL_MS, options.abortSignal);
+    }
   },
 });
 
 export const readFileTool = createTool({
   description:
     "Read a parseable file from the teacher's workspace and return its content as text " +
-    "(spreadsheets/CSV/txt/md/json/log). Pass a storage key. " +
+    "(spreadsheets/CSV/txt/md/json/log). Spreadsheet rows include A1 cell addresses. Pass a storage key. " +
     "PDFs/images attached in chat are understood directly by the assistant (no read_file needed). " +
     "Unsupported/unreadable binaries: ask the teacher for a readable export; never guess.",
   inputSchema: z.object({
@@ -236,9 +285,8 @@ export const readFileTool = createTool({
 export const editFileTool = createTool({
   description:
     "Apply cell edits to a spreadsheet (.xlsx/.csv) by A1 notation " +
-    '(e.g. {"cell":"C7","value":32}). When submissionId is provided, the edited file is saved as the submission\'s upload candidate ' +
-    "and the submission moves to awaiting_review — nothing is uploaded until the teacher explicitly approves. " +
-    "Without submissionId, a versioned copy is saved (original unchanged). Never invent values.",
+    '(e.g. {"cell":"C7","value":32}). Files are edited in place so the preview reflects the change. ' +
+    "Use prepare_upload_candidate separately when an upload is intended. Never invent values.",
   inputSchema: z.object({
     key: z.string().describe("R2 storage key of the file to edit"),
     edits: z.array(
@@ -247,10 +295,10 @@ export const editFileTool = createTool({
         value: z.union([z.string(), z.number(), z.null()]),
       }),
     ),
-    submissionId: z
+    sessionId: z
       .string()
       .optional()
-      .describe("If set, saves as this submission's upload candidate for review"),
+      .describe("Browser Use session id when saving an upload candidate"),
     name: z.string().optional().describe("Filename hint"),
   }),
   execute: async (ctx, input): Promise<string> => {
@@ -258,136 +306,39 @@ export const editFileTool = createTool({
     return await ctx.runAction(internal.agentFiles.editFileAction, {
       key: input.key,
       edits: input.edits,
-      submissionId: input.submissionId as Id<"submissions"> | undefined,
+      sessionId: input.sessionId,
+      threadId: ctx.threadId,
       name: input.name,
       userId: ctx.userId as Id<"users">,
     });
   },
 });
 
-export const setUploadCandidateTool = createTool({
+export const prepareUploadCandidateTool = createTool({
   description:
-    "Set an existing workspace file (by storage key) as the submission's upload candidate and move it to awaiting_review. " +
-    "Use when the correct file to upload is already available/identified (from outputs or edits). " +
-    "If the correct file/target is ambiguous, ask the teacher to confirm instead of guessing.",
+    "Mark an existing workspace file as the upload candidate for teacher approval. " +
+    "Use this only when the correct file and upload target are clear. " +
+    "The teacher approves with Proceed in the Files card; the assistant never uploads.",
   inputSchema: z.object({
-    submissionId: z.string(),
     key: z.string().describe("R2 storage key of the file to upload"),
+    sessionId: z.string().optional().describe("Browser Use session id"),
     name: z.string().optional(),
   }),
   execute: async (ctx, input): Promise<string> => {
     if (!ctx.userId) return "Not authenticated.";
     return await ctx.runAction(internal.agentFiles.setUploadCandidateAction, {
-      submissionId: input.submissionId,
       key: input.key,
+      sessionId: input.sessionId,
+      threadId: ctx.threadId,
       name: input.name,
       userId: ctx.userId as Id<"users">,
     });
   },
 });
 
-export const approveSubmissionTool = createTool({
-  description:
-    "Approve a submission's prepared upload candidate for portal upload. ONLY call this when the teacher has explicitly confirmed " +
-    'they want to submit (e.g. "yes, submit it", "approve upload"). Never call this on your own. ' +
-    "Usage credits are reserved when the portal run starts and charged from measured provider usage.",
-  inputSchema: z.object({
-    submissionId: z.string().describe("ID of the submission to approve"),
-  }),
-  execute: async (ctx, input): Promise<string> => {
-    if (!ctx.userId) return "Not authenticated.";
-    const submission = await ctx.runQuery(internal.submissions.getSubmissionByUserId, {
-      submissionId: input.submissionId as Id<"submissions">,
-      userId: ctx.userId as Id<"users">,
-    });
-    if (!submission) return "Submission not found in your workspace.";
-    if (submission.status !== "awaiting_review") {
-      return `Cannot approve: submission is ${submission.status}, not awaiting_review. It must be ready for your review before approval.`;
-    }
-    if (!submission.files.uploadCandidate) {
-      return "Cannot approve: no upload candidate is set for this submission yet.";
-    }
-    try {
-      await ctx.runAction(internal.browserUseJobs.startUploadJob, {
-        submissionId: input.submissionId as Id<"submissions">,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Upload could not be started";
-      return `Approval recorded but upload could not be started: ${message}. The submission remains awaiting review so you can retry or adjust.`;
-    }
-    return "Approval received. I’ve started the portal upload for this submission and will track its progress.";
-  },
-});
-
-export const retrySubmissionTool = createTool({
-  description:
-    "Retry/continue a submission that failed or was cancelled. Restarts portal automation using saved credentials via secure secret bindings (best-effort). " +
-    "If an upload failed after an upload candidate was prepared, moves the submission back to awaiting_review so the teacher can explicitly approve again before upload.",
-  inputSchema: z.object({
-    submissionId: z.string().describe("ID of the submission to retry"),
-    extraInstruction: z.string().optional().describe("Optional adjusted instruction for the retry, if needed"),
-  }),
-  execute: async (ctx, input): Promise<string> => {
-    if (!ctx.userId) return "Not authenticated.";
-    const submission = await ctx.runQuery(internal.submissions.getSubmissionByUserId, {
-      submissionId: input.submissionId as Id<"submissions">,
-      userId: ctx.userId as Id<"users">,
-    });
-    if (!submission) return "Submission not found in your workspace.";
-    if (
-      submission.status !== "failed" &&
-      submission.status !== "login_failed" &&
-      submission.status !== "cancelled"
-    ) {
-      return `Submission is ${submission.status} — retry is only for failed, login_failed, or cancelled submissions.`;
-    }
-    const result = await ctx.runAction(internal.browserUseJobs.resumeOrRetrySubmission, {
-      submissionId: input.submissionId as Id<"submissions">,
-      extraInstruction: input.extraInstruction,
-    });
-    if (result.action === "moved_to_review") {
-      return "The upload candidate is ready again for review. Please review and explicitly approve before I upload it.";
-    }
-    if (result.action === "restarted" || result.action === "continued") {
-      return "Retry/continue started (portal automation with secure secret-based login). I’ll sync progress via polling.";
-    }
-    return "Nothing to retry right now. Check the submission status for details.";
-  },
-});
-
-export const cancelSubmissionTool = createTool({
-  description: "Cancel a submission that is in progress or stuck.",
-  inputSchema: z.object({
-    submissionId: z.string().describe("ID of the submission to cancel"),
-  }),
-  execute: async (ctx, input): Promise<string> => {
-    if (!ctx.userId) return "Not authenticated.";
-    const submission = await ctx.runQuery(internal.submissions.getSubmissionByUserId, {
-      submissionId: input.submissionId as Id<"submissions">,
-      userId: ctx.userId as Id<"users">,
-    });
-    if (!submission) return "Submission not found in your workspace.";
-    if (submission.status === "done" || submission.status === "cancelled") {
-      return `Submission is already ${submission.status}.`;
-    }
-    await ctx.runAction(internal.browserUseJobs.cancelSubmissionJob, {
-      submissionId: input.submissionId as Id<"submissions">,
-    });
-    return "Submission cancelled.";
-  },
-});
-
 export const agentTools = {
-  get_connection_status: getConnectionStatusTool,
-  check_wallet_balance: checkWalletBalanceTool,
-  create_portal_job: createPortalJobTool,
-  continue_portal_job: continuePortalJobTool,
-  get_submissions: getSubmissionsTool,
-  sync_submission_job: syncSubmissionJobTool,
+  browser_use: browserUseTool,
   read_file: readFileTool,
   edit_file: editFileTool,
-  set_upload_candidate: setUploadCandidateTool,
-  approve_submission: approveSubmissionTool,
-  retry_submission: retrySubmissionTool,
-  cancel_submission: cancelSubmissionTool,
+  prepare_upload_candidate: prepareUploadCandidateTool,
 };
