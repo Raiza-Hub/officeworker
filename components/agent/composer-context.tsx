@@ -3,11 +3,8 @@
 import { createContext, useContext } from "react";
 
 export type ComposerPrefill = {
-  prefill: (
-    text: string,
-    options?: { focus?: boolean; highlight?: boolean },
-  ) => void;
-  startFileEdit: (fileName: string) => void;
+  prefill: (text: string, options?: { focus?: boolean }) => void;
+  startFileEdit: (fileName: string, storageKey?: string | null) => void;
 };
 
 export const ComposerPrefillContext = createContext<ComposerPrefill>({

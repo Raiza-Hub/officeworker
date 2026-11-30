@@ -4,6 +4,7 @@ import type {
   EditableMessage,
   EditingMessage,
 } from "@/store/edit-message";
+import type { RegenerateTarget } from "@/components/agent/agent-regenerate-types";
 import { MessageActions } from "@/components/agent/message-actions";
 import { partText, type UIMessagePartList } from "@/components/agent/parts";
 import { Reasoning } from "@/components/agent/reasoning";
@@ -27,10 +28,18 @@ export function AssistantThreadMessage({
   parts: UIMessagePartList;
 }) {
   const copyText = assistantPlainText(finalAssistantParts(parts));
+  const headingId = `assistant-message-${message.id}`;
   return (
-    <div key={message.id} className="flex w-full flex-col gap-2.5 items-start">
-      <div className="group/message flex w-full flex-col gap-2.5 items-start">
-        <div className="w-full">
+    <article
+      aria-labelledby={headingId}
+      className="flex w-full flex-col gap-2.5 items-start"
+      tabIndex={-1}
+    >
+      <h2 className="sr-only" id={headingId} tabIndex={-1}>
+        Assistant said:
+      </h2>
+      <div className="group/message flex w-full min-w-0 flex-col gap-2.5 items-start">
+        <div className="w-full min-w-0">
           <AssistantMessage
             parts={parts}
             status={message.status}
@@ -41,7 +50,7 @@ export function AssistantThreadMessage({
           <MessageActions text={copyText} />
         )}
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -56,6 +65,9 @@ export function UserThreadMessage({
   editing,
   startEdit,
   onPreview,
+  onRegenerate,
+  regeneratingPromptId = null,
+  isChatBusy = false,
   isReconnecting,
   connectionRetries,
 }: {
@@ -69,15 +81,41 @@ export function UserThreadMessage({
   editing: EditingMessage | null;
   startEdit: (message: EditableMessage) => void;
   onPreview: (attachment: PreviewAttachment) => void;
+  onRegenerate?: (target: RegenerateTarget) => void;
+  regeneratingPromptId?: string | null;
+  isChatBusy?: boolean;
   isReconnecting: boolean;
   connectionRetries: number;
 }) {
   const userText = parts.map(partText).join("");
   const copyText = assistantPlainText(finalAssistantParts(assistantParts));
   const userOrder = typeof message.order === "number" ? message.order : null;
+  const userHeadingId = `user-message-${message.id}`;
+  const assistantHeadingId = `assistant-turn-${message.id}`;
+  const canRegenerate = Boolean(
+    onRegenerate && userOrder !== null && !editing && !isChatBusy,
+  );
+  const isThisRegenerating = regeneratingPromptId === message.id;
+  const regenerateTarget: RegenerateTarget = {
+    messageId: message.id,
+    prompt: userText,
+    attachments: attachments.map((attachment) => ({
+      key: attachment.key,
+      name: attachment.name,
+      mediaType: attachment.mediaType,
+      size: attachment.size,
+    })),
+  };
   return (
-    <div key={message.id} className="flex w-full flex-col gap-4 items-end">
-      <div className="group/prompt flex w-full flex-col gap-1.5 items-end">
+    <div className="flex w-full flex-col gap-4 items-end">
+      <article
+        aria-labelledby={userHeadingId}
+        className="group/prompt flex w-full flex-col gap-1.5 items-end"
+        tabIndex={-1}
+      >
+        <h2 className="sr-only" id={userHeadingId} tabIndex={-1}>
+          You said:
+        </h2>
         <UserPromptBubble
           text={userText}
           attachments={attachments}
@@ -86,6 +124,12 @@ export function UserThreadMessage({
         <MessageActions
           text={userText}
           revealGroup="prompt"
+          onRegenerate={
+            onRegenerate && canRegenerate
+              ? () => void onRegenerate(regenerateTarget)
+              : undefined
+          }
+          isRegenerating={isThisRegenerating}
           onEdit={
             editing || userOrder === null
               ? undefined
@@ -98,8 +142,15 @@ export function UserThreadMessage({
                   })
           }
         />
-      </div>
-      <div className="w-full self-start" key={`turn:${message.id}`}>
+      </article>
+      <article
+        aria-labelledby={assistantHeadingId}
+        className="w-full self-start"
+        tabIndex={-1}
+      >
+        <h2 className="sr-only" id={assistantHeadingId} tabIndex={-1}>
+          Assistant said:
+        </h2>
         <div className={assistant ? "mb-2.5" : ""}>
           <Reasoning
             parts={assistantParts}
@@ -114,8 +165,8 @@ export function UserThreadMessage({
         </div>
         {assistant && (
           <div className="flex flex-col gap-2.5 items-start">
-            <div className="group/message flex flex-col gap-2.5 items-start">
-              <div className="w-full">
+            <div className="group/message flex w-full min-w-0 flex-col gap-2.5 items-start">
+              <div className="w-full min-w-0">
                 <AssistantMessage
                   parts={finalAssistantParts(assistantParts)}
                   status={assistant.status}
@@ -129,7 +180,7 @@ export function UserThreadMessage({
             </div>
           </div>
         )}
-      </div>
+      </article>
     </div>
   );
 }
@@ -142,6 +193,9 @@ export function ThreadMessageRow({
   editing,
   startEdit,
   onPreview,
+  onRegenerate,
+  regeneratingPromptId = null,
+  isChatBusy = false,
   lastMessageId,
   isReconnecting,
   connectionRetries,
@@ -153,6 +207,9 @@ export function ThreadMessageRow({
   editing: EditingMessage | null;
   startEdit: (message: EditableMessage) => void;
   onPreview: (attachment: PreviewAttachment) => void;
+  onRegenerate?: (target: RegenerateTarget) => void;
+  regeneratingPromptId?: string | null;
+  isChatBusy?: boolean;
   lastMessageId: string | undefined;
   isReconnecting: boolean;
   connectionRetries: number;
@@ -192,6 +249,9 @@ export function ThreadMessageRow({
       editing={editing}
       startEdit={startEdit}
       onPreview={onPreview}
+      onRegenerate={onRegenerate}
+      regeneratingPromptId={regeneratingPromptId}
+      isChatBusy={isChatBusy}
       isReconnecting={isReconnecting}
       connectionRetries={connectionRetries}
     />

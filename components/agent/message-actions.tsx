@@ -1,18 +1,22 @@
 "use client";
 
-import { Check, Copy, Pencil } from "lucide-react";
+import { Check, Copy, Pencil, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 type MessageActionsProps = {
   text: string;
   onEdit?: () => void;
+  onRegenerate?: () => void;
+  isRegenerating?: boolean;
   revealGroup?: "prompt" | "message";
 };
 
 export function MessageActions({
   text,
   onEdit,
+  onRegenerate,
+  isRegenerating = false,
   revealGroup = "message",
 }: MessageActionsProps) {
   const [copied, setCopied] = useState(false);
@@ -59,6 +63,22 @@ export function MessageActions({
           ) : (
             <Copy aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={2} />
           )}
+        </button>
+      )}
+      {onRegenerate && (
+        <button
+          type="button"
+          onClick={onRegenerate}
+          disabled={isRegenerating}
+          aria-label="Generate again"
+          title="Generate again"
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[#8a8d95] transition-colors hover:bg-black/5 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-50"
+        >
+          <RotateCcw
+            aria-hidden="true"
+            className={`size-3.5 shrink-0 ${isRegenerating ? "animate-spin" : ""}`}
+            strokeWidth={2}
+          />
         </button>
       )}
       {onEdit && (

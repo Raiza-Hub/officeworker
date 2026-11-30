@@ -2,6 +2,8 @@ import { readResponseError } from "@/lib/api-client";
 import { BLOCKED_MEDIA_MESSAGE, isBlockedMediaFile } from "@/lib/blocked-media";
 
 export const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;
+export const MAX_PDF_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+export const MAX_IMAGE_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 export const MULTIPART_THRESHOLD_BYTES = 5 * 1024 * 1024;
 export const DEFAULT_PART_SIZE_BYTES = 8 * 1024 * 1024;
 
@@ -200,8 +202,8 @@ export async function uploadChatAttachment(
   file: File,
   signal?: AbortSignal,
 ): Promise<ChatAttachment> {
-  if (file.size > MAX_ATTACHMENT_BYTES) {
-    throw new Error(`"${file.name}" is larger than 100MB`);
+  if (file.size > attachmentBytesLimit(file)) {
+    throw new Error(`"${file.name}" is too large`);
   }
   if (isBlockedMediaFile(file)) {
     throw new Error(BLOCKED_MEDIA_MESSAGE);
@@ -461,6 +463,35 @@ export async function uploadMultipartResumable(args: {
 
   await Promise.all(Array.from({ length: Math.min(concurrency, queue.length || 1) }, () => worker()));
   onProgress(100);
+}
+
+type AttachmentLike = {
+  name: string;
+  mediaType?: string;
+  type?: string;
+};
+
+function attachmentMediaType(value: AttachmentLike): string {
+  return (value.mediaType ?? value.type ?? "").toLowerCase();
+}
+
+export function isPdfAttachment(value: AttachmentLike): boolean {
+  return (
+    attachmentMediaType(value) === "application/pdf" || /\.pdf$/i.test(value.name)
+  );
+}
+
+export function isImageAttachment(value: AttachmentLike): boolean {
+  return (
+    attachmentMediaType(value).startsWith("image/") ||
+    /\.(png|jpe?g)$/i.test(value.name)
+  );
+}
+
+export function attachmentBytesLimit(value: AttachmentLike): number {
+  if (isPdfAttachment(value)) return MAX_PDF_ATTACHMENT_BYTES;
+  if (isImageAttachment(value)) return MAX_IMAGE_ATTACHMENT_BYTES;
+  return MAX_ATTACHMENT_BYTES;
 }
 
 export function isSpreadsheetAttachment({

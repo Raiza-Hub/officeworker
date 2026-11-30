@@ -38,7 +38,6 @@ export function assistantPlainText(parts: UIMessagePartList): string {
   return finalAssistantParts(parts)
     .map(partText)
     .join("")
-    .replace(/\[submission:[^\]]*\]?/g, "")
     .trim();
 }
 
@@ -60,13 +59,4 @@ export function buildEntries(parts: UIMessagePartList): ThreadEntry[] {
     i += 1;
   }
   return entries;
-}
-
-export function extractSubmissionIds(parts: UIMessagePartList): string[] {
-  const text = parts.map(partText).join("");
-  const ids: string[] = [];
-  for (const match of text.matchAll(/\[submission:([a-z0-9]+)\]/gi)) {
-    if (match[1]) ids.push(match[1]);
-  }
-  return [...new Set(ids)];
 }

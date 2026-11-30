@@ -5,18 +5,22 @@ import { AgentThread } from "@/components/agent/agent-thread";
 import type {
   OptimisticFirstMessage,
 } from "@/components/agent/optimistic-first-message-types";
-import { OptimisticFirstMessageView } from "@/components/agent/optimistic-first-message";
 import type { PreviewAttachment } from "@/lib/file-preview-types";
 
 type AgentThreadData = Omit<
   ComponentProps<typeof AgentThread>,
-  "threadId" | "onOptimisticResolved" | "onPreview"
+  | "threadId"
+  | "optimisticFirstMessage"
+  | "onOptimisticResolved"
+  | "canResolveOptimistic"
+  | "onPreview"
 >;
 
 type AgentChatConversationProps = AgentThreadData & {
   effectiveThreadId: string | null;
   optimisticFirstMessage: OptimisticFirstMessage | null;
   onOptimisticResolved: () => void;
+  canResolveOptimistic: boolean;
   onPreview: (attachment: PreviewAttachment) => void;
   notice: ReactNode;
   composer: ReactNode;
@@ -26,25 +30,24 @@ export function AgentChatConversation({
   effectiveThreadId,
   optimisticFirstMessage,
   onOptimisticResolved,
+  canResolveOptimistic,
   onPreview,
   notice,
   composer,
   ...threadData
 }: AgentChatConversationProps) {
+  const hasConversation = Boolean(effectiveThreadId || optimisticFirstMessage);
+
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col">
-        {effectiveThreadId ? (
+        {hasConversation ? (
           <AgentThread
             threadId={effectiveThreadId}
             {...threadData}
             optimisticFirstMessage={optimisticFirstMessage}
             onOptimisticResolved={onOptimisticResolved}
-            onPreview={onPreview}
-          />
-        ) : optimisticFirstMessage ? (
-          <OptimisticFirstMessageView
-            message={optimisticFirstMessage}
+            canResolveOptimistic={canResolveOptimistic}
             onPreview={onPreview}
           />
         ) : null}

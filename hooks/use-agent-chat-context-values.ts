@@ -1,7 +1,10 @@
 "use client";
 
 import { useMemo, type Dispatch, type SetStateAction } from "react";
-import { fileEditPrefixForName } from "@/lib/submission-card";
+import {
+  fileEditTargetForFile,
+  type FileEditTarget,
+} from "@/lib/chat-thread-files";
 import type {
   ActiveTurn,
   EditableMessage,
@@ -16,7 +19,7 @@ type UseAgentChatContextValuesArgs = {
   startEdit: (message: EditableMessage) => void;
   cancelEdit: () => void;
   setPrompt: Dispatch<SetStateAction<string>>;
-  setHighlightPrefix: Dispatch<SetStateAction<string | null>>;
+  setFileEditTarget: Dispatch<SetStateAction<FileEditTarget | null>>;
   focusComposer: () => void;
 };
 
@@ -28,7 +31,7 @@ export function useAgentChatContextValues({
   startEdit,
   cancelEdit,
   setPrompt,
-  setHighlightPrefix,
+  setFileEditTarget,
   focusComposer,
 }: UseAgentChatContextValuesArgs) {
   const titleContextValue = useMemo(
@@ -41,21 +44,16 @@ export function useAgentChatContextValues({
   );
   const composerPrefillContextValue = useMemo(
     () => ({
-      prefill: (
-        text: string,
-        options?: { focus?: boolean; highlight?: boolean },
-      ) => {
+      prefill: (text: string, options?: { focus?: boolean }) => {
         setPrompt(text);
-        setHighlightPrefix(options?.highlight ? text : null);
         if (options?.focus) focusComposer();
       },
-      startFileEdit: (fileName: string) => {
-        setPrompt("");
-        setHighlightPrefix(fileEditPrefixForName(fileName));
+      startFileEdit: (fileName: string, storageKey?: string | null) => {
+        setFileEditTarget(fileEditTargetForFile(fileName, storageKey));
         focusComposer();
       },
     }),
-    [focusComposer, setHighlightPrefix, setPrompt],
+    [focusComposer, setFileEditTarget, setPrompt],
   );
   const editMessageContextValue = useMemo(
     () => ({ editing, startEdit, cancelEdit }),

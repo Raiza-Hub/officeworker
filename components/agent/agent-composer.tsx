@@ -12,6 +12,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import {
+  attachmentBytesLimit,
   attachmentFingerprint,
   deleteUploadedObject,
   isUploadCanceledError,
@@ -60,6 +61,10 @@ function collectAcceptedFiles(files: File[], knownFingerprints: Set<string>) {
   return files.filter((file) => {
     if (isBlockedMediaFile(file)) {
       toast.error(`"${file.name}" — ${BLOCKED_MEDIA_MESSAGE}`);
+      return false;
+    }
+    if (file.size > attachmentBytesLimit(file)) {
+      toast.error(`"${file.name}" is too large`);
       return false;
     }
     const fingerprint = attachmentFingerprint(file);

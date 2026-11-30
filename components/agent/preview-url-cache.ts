@@ -1,3 +1,5 @@
+import { previewCacheSuffix } from "@/lib/preview-cache";
+
 export type PreviewUrlResponse = {
   url: string;
   filename: string;
@@ -9,7 +11,7 @@ const cache = new Map<string, PreviewUrlResponse>();
 const inflight = new Map<string, Promise<PreviewUrlResponse>>();
 
 function cacheKey(storageKey: string, download: boolean) {
-  return `${download ? "dl" : "view"}:${storageKey}`;
+  return previewCacheSuffix(storageKey, download);
 }
 
 async function requestPreviewUrl(
@@ -95,4 +97,47 @@ export function peekCachedPreviewUrl(
     cache.delete(entryKey);
   }
   return null;
+}
+
+export function clearPreviewUrl(key: string) {
+  cache.delete(cacheKey(key, false));
+  cache.delete(cacheKey(key, true));
+  inflight.delete(cacheKey(key, false));
+  inflight.delete(cacheKey(key, true));
+}
+
+function bytesToBase64(bytes: Uint8Array) {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export async function saveEditedFile(input: {
+  storageKey: string;
+  bytes: Uint8Array;
+}) {
+  const response = await fetch("/api/files/edit", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      storageKey: input.storageKey,
+      size: input.bytes.length,
+      data: bytesToBase64(input.bytes),
+    }),
+  });
+
+  let data: { ok?: boolean; error?: string } = {};
+  try {
+    data = (await response.json()) as typeof data;
+  } catch {
+    data = {};
+  }
+  if (!response.ok || !data.ok) {
+    throw new Error(data.error ?? "Could not save the file");
+  }
+  clearPreviewUrl(input.storageKey);
+  return data;
 }

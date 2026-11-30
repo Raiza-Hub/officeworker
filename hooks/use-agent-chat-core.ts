@@ -11,16 +11,23 @@ import type {
 } from "@/components/agent/optimistic-first-message-types";
 import type { PreviewAttachment } from "@/lib/file-preview-types";
 import type { ChatAttachment } from "@/lib/attachments";
+import type { FileEditTarget } from "@/lib/chat-thread-files";
 import { useChatStore, useEnsureDraft } from "@/lib/chat-store";
 
 export function useAgentChatCore(threadIdProp: string | undefined) {
   const isNewChat = threadIdProp === undefined;
   const [prompt, setPrompt] = useState("");
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [fileEditTarget, setFileEditTarget] = useState<FileEditTarget | null>(
+    null,
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [notice, setNotice] = useState<BillingNoticeData | null>(null);
   const [editing, setEditing] = useState<EditingMessage | null>(null);
   const [isStopping, setIsStopping] = useState(false);
+  const [regeneratingPromptId, setRegeneratingPromptId] = useState<string | null>(
+    null,
+  );
   const [clientThreadId, setClientThreadId] = useState<string | null>(null);
   const [showConversation, setShowConversation] = useState(!isNewChat);
   const [optimisticFirstMessage, setOptimisticFirstMessage] =
@@ -34,6 +41,7 @@ export function useAgentChatCore(threadIdProp: string | undefined) {
   );
   const cancelGeneration = useMutation(api.chat.cancelGeneration);
   const editMessage = useMutation(api.chat.editMessage);
+  const regenerateReply = useMutation(api.chat.regenerateReply);
   const ensureDraft = useEnsureDraft();
   const clearDraft = useChatStore((state) => state.clearDraft);
   const newChatToken = useChatStore((state) => state.newChatToken);
@@ -47,6 +55,8 @@ export function useAgentChatCore(threadIdProp: string | undefined) {
     setPrompt,
     attachments,
     setAttachments,
+    fileEditTarget,
+    setFileEditTarget,
     isSubmitting,
     setIsSubmitting,
     notice,
@@ -55,6 +65,8 @@ export function useAgentChatCore(threadIdProp: string | undefined) {
     setEditing,
     isStopping,
     setIsStopping,
+    regeneratingPromptId,
+    setRegeneratingPromptId,
     clientThreadId,
     setClientThreadId,
     showConversation,
@@ -66,6 +78,7 @@ export function useAgentChatCore(threadIdProp: string | undefined) {
     sendMessage,
     cancelGeneration,
     editMessage,
+    regenerateReply,
     ensureDraft,
     clearDraft,
     newChatToken,

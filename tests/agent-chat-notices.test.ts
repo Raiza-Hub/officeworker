@@ -54,7 +54,7 @@ describe("AgentChatNotices", () => {
     const notices = AgentChatNotices({
       editing: null,
       notice: null,
-      fileEditPrefix: "@report.xlsx ",
+      editingFileName: "report.xlsx",
       onCancelEdit: () => undefined,
       onDismissNotice: () => undefined,
       onDismissFileEdit: () => {
@@ -64,11 +64,11 @@ describe("AgentChatNotices", () => {
     const children = childrenOf(notices);
 
     expect(children).toHaveLength(1);
-    expect(children[0]?.key).toBe("file-edit:@report.xlsx");
+    expect(children[0]?.key).toBe("file-edit:report.xlsx");
     expect(children[0]?.props.notice).toEqual({
       code: "EDITING",
       message: "Editing ",
-      highlight: "@report.xlsx",
+      highlight: "report.xlsx",
     });
     expect(children[0]?.props.dismissLabel).toBe("Close file editing");
     (children[0]?.props.onDismiss as () => void)();

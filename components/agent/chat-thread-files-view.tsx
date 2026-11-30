@@ -2,7 +2,6 @@
 
 import { useId, useState } from "react";
 import {
-  AlertCircle,
   Ban,
   ChevronDown,
   CircleCheck,
@@ -10,69 +9,82 @@ import {
   LoaderCircle,
   PencilLine,
 } from "lucide-react";
+
 import { PreviewModal } from "@/components/agent/preview-modal";
 import {
   canEditPreviewRow,
+  fileAwaitingApprovalLabel,
   fileCountLabel,
   shouldOpenPreviewOnKeyDown,
-  type SubmissionCardRow,
-  type SubmissionCardRowStatus,
-} from "@/lib/submission-card";
+  type ChatThreadFileRow,
+  type ChatThreadFileStatus,
+} from "@/lib/chat-thread-files";
 
-export type { SubmissionCardRow, SubmissionCardRowStatus };
+export type { ChatThreadFileRow, ChatThreadFileStatus };
 
-type SubmissionCardViewProps = {
-  rows: SubmissionCardRow[];
+type ChatThreadFilesViewProps = {
+  rows: ChatThreadFileRow[];
   fileCount?: number;
-  onProceed?: (row: SubmissionCardRow) => void;
-  onEdit?: (row: SubmissionCardRow) => void;
-  onCancel?: (row: SubmissionCardRow) => void;
+  onProceed?: (row: ChatThreadFileRow) => void;
+  onDownload?: (row: ChatThreadFileRow) => void;
+  onEdit?: (row: ChatThreadFileRow) => void;
+  onCancel?: (row: ChatThreadFileRow) => void;
   pendingRowIds?: Set<string>;
 };
 
-const STATUS_LABELS: Record<SubmissionCardRowStatus, string> = {
-  awaiting_review: "Awaiting approval",
+const STATUS_LABELS: Record<ChatThreadFileStatus, string> = {
+  available: "Available",
   preparing: "Preparing",
-  submitting: "Uploading",
-  done: "Completed",
-  failed: "Failed",
-  login_failed: "Login failed",
+  uploading: "Uploading",
   cancelled: "Cancelled",
+  completed: "Completed",
 };
 
-const STATUS_STYLES: Record<SubmissionCardRowStatus, string> = {
-  awaiting_review: "text-blue-600",
+const STATUS_STYLES: Record<ChatThreadFileStatus, string> = {
+  available: "text-blue-600",
   preparing: "text-text-tertiary",
-  submitting: "text-amber-600",
-  done: "text-emerald-600",
-  failed: "text-danger-text",
-  login_failed: "text-danger-text",
-  cancelled: "text-text-tertiary",
+  uploading: "text-amber-600",
+  cancelled: "text-danger-text",
+  completed: "text-success-text",
 };
 
-export function SubmissionCardView({
+const ACTION_BUTTON_CLASS =
+  "inline-flex h-6 shrink-0 items-center rounded-full bg-primary px-2.5 text-[11px] leading-none font-medium text-primary-foreground transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-ring/40 disabled:cursor-not-allowed disabled:opacity-50";
+
+function isAwaitingApproval(row: ChatThreadFileRow) {
+  return row.kind === "upload_candidate" && row.status === "available";
+}
+
+export function ChatThreadFilesView({
   rows,
   fileCount,
   onProceed,
+  onDownload,
   onEdit,
   onCancel,
   pendingRowIds,
-}: SubmissionCardViewProps) {
-  const [isExpanded, setIsExpanded] = useState(false);
+}: ChatThreadFilesViewProps) {
+  const [isExpanded, setIsExpanded] = useState(() =>
+    rows.some(
+      (row) =>
+        isAwaitingApproval(row) ||
+        (row.kind === "upload_candidate" && row.status !== "available"),
+    ),
+  );
   const [previewRowId, setPreviewRowId] = useState<string | null>(null);
   const rowsId = useId();
   const previewRow = rows.find((row) => row.id === previewRowId) ?? null;
-
   const visibleFileCount = fileCount ?? rows.length;
+  const awaitingCount = rows.filter(isAwaitingApproval).length;
 
   if (rows.length === 0) return null;
 
   return (
     <div className="w-full rounded-xl bg-white px-3.5 py-3 text-left">
       <div
-        className={`flex items-center gap-2 text-xs font-medium text-text-tertiary ${
-          isExpanded ? "mb-2" : ""
-        }`}
+        className={`flex items-center gap-2 text-xs font-medium ${
+          awaitingCount > 0 ? "text-amber-700" : "text-text-tertiary"
+        } ${isExpanded ? "mb-2" : ""}`}
       >
         <button
           type="button"
@@ -84,12 +96,27 @@ export function SubmissionCardView({
           onClick={() => setIsExpanded((expanded) => !expanded)}
           className="flex w-full items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
-          <FileText
-            aria-hidden="true"
-            className="size-3.5 shrink-0"
-            strokeWidth={2.25}
-          />
-          <span>{fileCountLabel(visibleFileCount)}</span>
+          {awaitingCount > 0 ? (
+            <>
+              <span
+                aria-hidden="true"
+                className="relative flex size-3 shrink-0 items-center justify-center"
+              >
+                <span className="absolute inline-flex size-3 animate-ping rounded-full bg-amber-400 opacity-75 motion-reduce:animate-none" />
+                <span className="relative inline-flex size-2 rounded-full bg-amber-500" />
+              </span>
+              <span>{fileAwaitingApprovalLabel(awaitingCount)}</span>
+            </>
+          ) : (
+            <>
+              <FileText
+                aria-hidden="true"
+                className="size-3.5 shrink-0"
+                strokeWidth={2.25}
+              />
+              <span>{fileCountLabel(visibleFileCount)}</span>
+            </>
+          )}
           <ChevronDown
             aria-hidden="true"
             className={`ml-auto size-3.5 shrink-0 transition-transform duration-200 ease-in-out ${
@@ -113,6 +140,18 @@ export function SubmissionCardView({
             {rows.map((row) => {
               const canPreview = Boolean(row.storageKey);
               const pending = pendingRowIds?.has(row.id) ?? false;
+              const isCandidate = row.kind === "upload_candidate";
+              const statusLabel =
+                row.status === "available" ? null : STATUS_LABELS[row.status];
+              const showCandidateControls =
+                isCandidate &&
+                row.status === "available" &&
+                Boolean(onProceed || onEdit || onCancel);
+              const showDownload =
+                !isCandidate &&
+                row.status === "available" &&
+                Boolean(row.storageKey) &&
+                Boolean(onDownload);
 
               return (
                 <div
@@ -121,7 +160,7 @@ export function SubmissionCardView({
                   tabIndex={canPreview ? 0 : undefined}
                   aria-label={
                     canPreview
-                      ? `Preview ${row.name}, ${STATUS_LABELS[row.status]}`
+                      ? `Preview ${row.name}${statusLabel ? `, ${statusLabel}` : ""}`
                       : undefined
                   }
                   onClick={() => {
@@ -162,24 +201,40 @@ export function SubmissionCardView({
                     ) : null}
                   </div>
 
-                  {row.status === "awaiting_review" &&
-                  (onProceed || onEdit || onCancel) ? (
+                  {showCandidateControls || showDownload ? (
                     <div
                       className="flex shrink-0 items-center gap-1.5"
                       onClick={(event) => event.stopPropagation()}
                     >
-                      {onProceed ? (
+                      {showCandidateControls && statusLabel ? (
+                        <span
+                          className={`text-[11px] leading-none font-medium ${STATUS_STYLES[row.status]}`}
+                        >
+                          {statusLabel}
+                        </span>
+                      ) : null}
+                      {showDownload ? (
+                        <button
+                          type="button"
+                          aria-label={`Download ${row.name}`}
+                          onClick={() => onDownload?.(row)}
+                          className={ACTION_BUTTON_CLASS}
+                        >
+                          Download
+                        </button>
+                      ) : null}
+                      {showCandidateControls && onProceed ? (
                         <button
                           type="button"
                           aria-label={`Proceed ${row.name}`}
                           disabled={pending}
                           onClick={() => onProceed(row)}
-                          className="inline-flex h-6 shrink-0 items-center rounded-full bg-primary px-2.5 text-[11px] leading-none font-medium text-primary-foreground transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-ring/40 disabled:cursor-not-allowed disabled:opacity-50"
+                          className={ACTION_BUTTON_CLASS}
                         >
                           Proceed
                         </button>
                       ) : null}
-                      {onEdit ? (
+                      {showCandidateControls && onEdit ? (
                         <button
                           type="button"
                           aria-label={`Edit ${row.name}`}
@@ -191,7 +246,7 @@ export function SubmissionCardView({
                           <PencilLine aria-hidden="true" className="size-3.5" strokeWidth={2} />
                         </button>
                       ) : null}
-                      {onCancel ? (
+                      {showCandidateControls && onCancel ? (
                         <button
                           type="button"
                           aria-label={`Cancel ${row.name}`}
@@ -204,21 +259,15 @@ export function SubmissionCardView({
                         </button>
                       ) : null}
                     </div>
-                  ) : (
+                  ) : statusLabel ? (
                     <div
                       className="flex shrink-0 items-center gap-1.5 text-[11px] leading-none font-medium"
                       onClick={(event) => event.stopPropagation()}
                     >
-                      {row.status === "preparing" || row.status === "submitting" ? (
+                      {row.status === "preparing" || row.status === "uploading" ? (
                         <LoaderCircle
                           aria-hidden="true"
                           className={`size-3.5 animate-spin ${STATUS_STYLES[row.status]}`}
-                          strokeWidth={2.25}
-                        />
-                      ) : row.status === "done" ? (
-                        <CircleCheck
-                          aria-hidden="true"
-                          className={`size-3.5 ${STATUS_STYLES[row.status]}`}
                           strokeWidth={2.25}
                         />
                       ) : row.status === "cancelled" ? (
@@ -228,17 +277,17 @@ export function SubmissionCardView({
                           strokeWidth={2.25}
                         />
                       ) : (
-                        <AlertCircle
+                        <CircleCheck
                           aria-hidden="true"
                           className={`size-3.5 ${STATUS_STYLES[row.status]}`}
                           strokeWidth={2.25}
                         />
                       )}
                       <span className={STATUS_STYLES[row.status]}>
-                        {STATUS_LABELS[row.status]}
+                        {statusLabel}
                       </span>
                     </div>
-                  )}
+                  ) : null}
                 </div>
               );
             })}
@@ -249,7 +298,7 @@ export function SubmissionCardView({
       <PreviewModal
         storageKey={previewRow?.storageKey ?? null}
         filename={previewRow?.name ?? ""}
-        mediaType={previewRow?.mediaType}
+        mediaType={previewRow?.mediaType ?? undefined}
         allowEdit={canEditPreviewRow(previewRow)}
         onClose={() => setPreviewRowId(null)}
       />

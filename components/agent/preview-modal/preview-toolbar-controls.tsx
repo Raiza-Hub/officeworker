@@ -314,23 +314,44 @@ export function EditToggleButton({
   ) : null;
 }
 
+const SAVE_BUTTON_CLASS =
+  "inline-flex h-6 shrink-0 items-center rounded-full bg-primary px-2.5 text-[11px] leading-none font-medium text-primary-foreground transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-ring/40 disabled:cursor-not-allowed disabled:opacity-50";
+
 export function ToolbarFileActions({
   isDownloading,
+  isSaving,
   previewUrl,
   canDownload,
+  canSave,
   onDownload,
+  onSave,
   onCopyLink,
   onClose,
 }: {
   isDownloading: boolean;
+  isSaving: boolean;
   previewUrl: string | null;
   canDownload: boolean;
+  canSave: boolean;
   onDownload: () => void;
+  onSave: () => void;
   onCopyLink: () => void;
   onClose: () => void;
 }) {
   return (
     <>
+      {canSave ? (
+        <button
+          type="button"
+          aria-label="Save file"
+          title="Save"
+          disabled={isSaving}
+          onClick={onSave}
+          className={SAVE_BUTTON_CLASS}
+        >
+          {isSaving ? "Saving…" : "Save"}
+        </button>
+      ) : null}
       <button
         type="button"
         aria-label="Download file"

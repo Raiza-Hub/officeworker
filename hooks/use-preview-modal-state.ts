@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import {
   fetchPreviewUrl,
   peekCachedPreviewUrl,
+  saveEditedFile,
 } from "@/components/agent/preview-url-cache";
 import type { PDFViewerZoomApi } from "@/components/extend/pdf-viewer";
 import type { PptxViewerZoomApi } from "@/components/agent/pptx-preview";
@@ -21,6 +22,7 @@ import {
   type PreviewActionsInput,
 } from "@/components/agent/preview-modal/preview-actions-utils";
 import type { EditToggleState } from "@/components/agent/preview-modal/preview-toolbar-types";
+import { getEditedFileBytes } from "@/components/agent/preview-modal/save-handlers";
 
 type PreviewUrlOwner = {
   key: string;
@@ -222,14 +224,20 @@ export function usePreviewUrlState({
   );
 
   const markLoaded = useCallback(() => setIsContentLoading(false), []);
+  const refresh = useCallback(() => {
+    setIsContentLoading(true);
+    setUrlOwner(null);
+  }, []);
 
   return {
     kind,
     activeFilename,
+    activeMediaType,
     previewUrl,
     isContentLoading,
     markLoaded,
     markPreviewError,
+    refresh,
   };
 }
 
@@ -240,10 +248,12 @@ export function usePreviewActions({
   activeFilename,
   previewUrl,
   isContentLoading,
+  refreshPreview,
   editor,
   controls,
 }: PreviewActionsInput) {
   const [isDownloading, setIsDownloading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
   const runDownload = useCallback(async (save: () => void | Promise<void>) => {
     setIsDownloading(true);
@@ -291,6 +301,58 @@ export function usePreviewActions({
     await runDownload(save);
   }, [downloadInput, runDownload]);
 
+  const canSave = useMemo(() => {
+    if (allowEdit !== true || !storageKey) return false;
+    if (kind === "docx") return controls.docxEditable && editor.docxEditor !== null;
+    if (kind === "pptx") return controls.pptxEditable && editor.pptxEditor !== null;
+    if (kind === "csv") return controls.csvEditable && editor.csvSaveApi !== null;
+    if (kind === "sheet") return controls.xlsxEditable && editor.xlsxSaveApi !== null;
+    return false;
+  }, [
+    allowEdit,
+    editor.csvSaveApi,
+    editor.docxEditor,
+    editor.pptxEditor,
+    editor.xlsxSaveApi,
+    kind,
+    storageKey,
+    controls.csvEditable,
+    controls.docxEditable,
+    controls.pptxEditable,
+    controls.xlsxEditable,
+  ]);
+
+  const handleSave = useCallback(async () => {
+    if (!canSave || !storageKey) return;
+    setIsSaving(true);
+    try {
+      const payload = await getEditedFileBytes({
+        kind,
+        docxEditor: editor.docxEditor,
+        pptxEditor: editor.pptxEditor,
+        csvSaveApi: editor.csvSaveApi,
+        xlsxSaveApi: editor.xlsxSaveApi,
+      });
+      if (!payload) throw new Error("Nothing to save");
+      await saveEditedFile({ storageKey, bytes: payload.bytes });
+      refreshPreview();
+      toast.success("Saved file");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Save failed");
+    } finally {
+      setIsSaving(false);
+    }
+  }, [
+    canSave,
+    editor.csvSaveApi,
+    editor.docxEditor,
+    editor.pptxEditor,
+    editor.xlsxSaveApi,
+    kind,
+    refreshPreview,
+    storageKey,
+  ]);
+
   const handleCopyLink = useCallback(async () => {
     if (!previewUrl) return;
     try {
@@ -323,9 +385,12 @@ export function usePreviewActions({
 
   return {
     isDownloading,
+    isSaving,
     editToggle,
     canDownload,
+    canSave,
     handleDownload,
+    handleSave,
     handleCopyLink,
   };
 }

@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, Loader } from "lucide-react";
-import { isToolPart, partText, type UIMessagePartList } from "@/components/agent/parts";
+import { ChevronRight, Loader } from "lucide-react";
+import {
+  isToolPart,
+  partText,
+  reasoningPartsText,
+  type UIMessagePartList,
+} from "@/components/agent/parts";
 import { ActivityContent } from "./activity-content";
 import { ReasoningLabel } from "./reasoning-label";
 
@@ -28,6 +33,8 @@ export function Reasoning({
     -1,
   );
   const activityParts = lastToolIndex < 0 ? [] : parts.slice(0, lastToolIndex + 1);
+  const reasoning = reasoningPartsText(parts);
+  const hasReasoningText = reasoning.length > 0;
   const hasNarration = activityParts.some(
     (part) => part.type === "text" && partText(part).trim().length > 0,
   );
@@ -56,7 +63,8 @@ export function Reasoning({
     />
   );
 
-  const showDisclosure = hasNarration && !streaming;
+  const showDisclosure =
+    (hasReasoningText || hasNarration || toolParts.length > 0) && !streaming;
 
   return (
     <div className="w-full">
@@ -66,16 +74,22 @@ export function Reasoning({
             type="button"
             aria-expanded={open}
             onClick={() => setOpen((value) => !value)}
-            className="inline-flex items-center gap-1.5 text-left text-xs leading-none text-muted-foreground transition-colors hover:text-ink"
+            className="inline-flex items-center gap-1 text-left text-xs leading-none text-muted-foreground transition-colors hover:text-ink"
           >
             <span>{label}</span>
-            <ChevronDown
+            <ChevronRight
               aria-hidden="true"
-              className={`size-3.5 shrink-0 transition-transform ${open ? "rotate-180" : ""}`}
+              className={`size-3.5 shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
               strokeWidth={2}
             />
           </button>
-          {open && <ActivityContent parts={activityParts} />}
+          {open && (
+            <ActivityContent
+              parts={activityParts}
+              reasoning={reasoning}
+              streaming={streaming}
+            />
+          )}
         </>
       ) : (
         <div className="flex flex-col items-start gap-2">
@@ -89,8 +103,13 @@ export function Reasoning({
             )}
             <span>{label}</span>
           </div>
-          {(streaming && hasNarration) || (!hasNarration && toolParts.length > 0) ? (
-            <ActivityContent parts={activityParts} />
+          {streaming &&
+          (hasReasoningText || hasNarration || toolParts.length > 0) ? (
+            <ActivityContent
+              parts={activityParts}
+              reasoning={reasoning}
+              streaming={streaming}
+            />
           ) : null}
         </div>
       )}

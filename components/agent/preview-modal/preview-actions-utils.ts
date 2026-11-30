@@ -76,7 +76,7 @@ export function buildEditToggle(input: {
   onToggleDocx: () => void;
   onTogglePptx: () => void;
 }): EditToggleState | null {
-  if (input.allowEdit === false) return null;
+  if (input.allowEdit !== true) return null;
   switch (input.kind) {
     case "docx":
       return {
@@ -108,6 +108,7 @@ export type PreviewActionsInput = {
   activeFilename: string;
   previewUrl: string | null;
   isContentLoading: boolean;
+  refreshPreview: () => void;
   editor: ReturnType<typeof usePreviewEditorState>;
   controls: ReturnType<typeof usePreviewControlState>;
 };

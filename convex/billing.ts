@@ -125,7 +125,7 @@ export const threadBillingCandles = query({
 
     const candles = await Promise.all(
       activities.map(async (activity) => {
-        const [reservations, submissions] = await Promise.all([
+        const [reservations, browserRuns] = await Promise.all([
           ctx.db
             .query("usageReservations")
             .withIndex("by_scope_status", (q) =>
@@ -133,13 +133,15 @@ export const threadBillingCandles = query({
             )
             .collect(),
           ctx.db
-            .query("submissions")
-            .withIndex("by_thread", (q) => q.eq("threadId", activity.threadId))
+            .query("browserUseRuns")
+            .withIndex("by_user_thread", (q) =>
+              q.eq("userId", userId).eq("threadId", activity.threadId),
+            )
             .collect(),
         ]);
         const browserReservations = await Promise.all(
-          submissions.map(async (submission) => {
-            const reservationId = submission.browserJob?.reservationId;
+          browserRuns.map(async (run) => {
+            const reservationId = run.reservationId;
             if (!reservationId) return null;
             const reservation = await ctx.db.get(reservationId);
             return reservation?.userId === userId ? reservation : null;

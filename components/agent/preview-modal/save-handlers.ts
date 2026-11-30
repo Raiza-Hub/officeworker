@@ -4,6 +4,7 @@ import type { XlsxViewerSaveApi } from "@/lib/file-preview-types";
 import type { CsvViewerSaveApi } from "@/components/extend/csv-viewer";
 import { fetchDownloadUrl } from "@/components/agent/preview-url-cache";
 import { downloadBlob, downloadFileUrl } from "@/lib/download";
+import type { PreviewKind } from "@/lib/file-types";
 
 const DOCX_MIME =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -46,4 +47,34 @@ export function saveXlsx(api: XlsxViewerSaveApi, filename: string) {
 export async function saveRemote(storageKey: string, filename: string) {
   const data = await fetchDownloadUrl(storageKey);
   downloadFileUrl(data.url, data.filename ?? filename);
+}
+
+export async function getEditedFileBytes(input: {
+  kind: PreviewKind;
+  docxEditor: DocxEditorInstance | null;
+  pptxEditor: PptxEditorInstance | null;
+  csvSaveApi: CsvViewerSaveApi | null;
+  xlsxSaveApi: XlsxViewerSaveApi | null;
+}): Promise<{ bytes: Uint8Array; mediaType: string } | null> {
+  if (input.kind === "docx" && input.docxEditor) {
+    const bytes = await input.docxEditor.save();
+    return bytes ? { bytes: new Uint8Array(bytes), mediaType: DOCX_MIME } : null;
+  }
+  if (input.kind === "pptx" && input.pptxEditor) {
+    const bytes = input.pptxEditor.save();
+    return bytes ? { bytes: new Uint8Array(bytes), mediaType: PPTX_MIME } : null;
+  }
+  if (input.kind === "csv" && input.csvSaveApi) {
+    return {
+      bytes: new TextEncoder().encode(input.csvSaveApi.getText()),
+      mediaType: "text/csv;charset=utf-8",
+    };
+  }
+  if (input.kind === "sheet" && input.xlsxSaveApi) {
+    const bytes = input.xlsxSaveApi.getBytes();
+    if (!bytes) return null;
+    if (bytes instanceof Uint8Array) return { bytes, mediaType: XLSX_MIME };
+    return { bytes: new Uint8Array(bytes as ArrayBuffer), mediaType: XLSX_MIME };
+  }
+  return null;
 }

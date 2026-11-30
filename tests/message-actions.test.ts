@@ -151,4 +151,23 @@ describe("MessageActions", () => {
     (editButton.props.onClick as () => void)();
     expect(editRequested).toBe(true);
   });
+
+  test("regenerate action requests a new answer", () => {
+    let regenerateRequested = false;
+    const regenerateButton = findElement(
+      MessageActions({
+        text: "message text",
+        onRegenerate: () => {
+          regenerateRequested = true;
+        },
+      }),
+      (element) =>
+        element.type === "button" &&
+        element.props["aria-label"] === "Generate again",
+    );
+    if (!regenerateButton) throw new Error("Expected regenerate button element");
+
+    (regenerateButton.props.onClick as () => void)();
+    expect(regenerateRequested).toBe(true);
+  });
 });

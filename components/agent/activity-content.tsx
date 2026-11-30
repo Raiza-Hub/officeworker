@@ -16,11 +16,24 @@ export function ActivityText({ text }: { text: string }) {
   );
 }
 
-export function ActivityContent({ parts }: { parts: UIMessagePartList }) {
+export function ActivityContent({
+  parts,
+  reasoning = "",
+  streaming = false,
+}: {
+  parts: UIMessagePartList;
+  reasoning?: string;
+  streaming?: boolean;
+}) {
   let textOrdinal = 0;
   let toolOrdinal = 0;
   return (
     <div className="mt-2 flex flex-col gap-2 border-l border-border pl-3">
+      {reasoning ? (
+        <p className="m-0 max-w-none whitespace-pre-wrap text-sm leading-5.5 text-text-secondary">
+          {reasoning}
+        </p>
+      ) : null}
       {parts.map((part) => {
         if (part.type === "text") {
           const text = partText(part);
@@ -40,6 +53,7 @@ export function ActivityContent({ parts }: { parts: UIMessagePartList }) {
               key={`${part.type}-${toolCallId}`}
               part={part}
               toolName={part.type.replace("tool-", "")}
+              streaming={streaming}
             />
           );
         }
