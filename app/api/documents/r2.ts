@@ -37,6 +37,28 @@ export async function requireOwnedStorageKey(storageKey: string): Promise<boolea
   if (!token) return false;
   const client = new ConvexHttpClient(convexUrl);
   client.setAuth(token);
-  const docId = await client.query(api.documents.getOwnedIdByStorageKey, { storageKey });
-  return docId !== null;
+  if (storageKey.startsWith("browser/")) {
+    const file = await client.query(api.browserUseRuns.getOwnedFileByKey, { key: storageKey });
+    return file !== null;
+  }
+  const [docId, uploadId] = await Promise.all([
+    client.query(api.documents.getOwnedIdByStorageKey, { storageKey }),
+    client.query(api.fileUploads.getOwnedByKey, { storageKey }),
+  ]);
+  return docId !== null || uploadId !== null;
+}
+
+export async function registerUploadedStorageKey(input: {
+  storageKey: string;
+  name: string;
+  mediaType?: string;
+  size?: number;
+}): Promise<void> {
+  const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+  if (!convexUrl) throw new Error("Convex is not configured");
+  const token = await convexAuthNextjsToken();
+  if (!token) throw new Error("Not authenticated");
+  const client = new ConvexHttpClient(convexUrl);
+  client.setAuth(token);
+  await client.mutation(api.fileUploads.registerUpload, input);
 }
