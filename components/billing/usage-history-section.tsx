@@ -15,13 +15,7 @@ import {
   EChartsComposedChart,
   type ChartConfig,
 } from "@/components/evilcharts/charts/echarts-composed-chart";
-import {
-  buildDailyUsageHistory,
-  filterCandlesByRange,
-  sortCandlesAscending,
-  type BillingRange,
-  type ThreadBillingCandle,
-} from "@/lib/billing-chart";
+import type { BillingRange } from "@/lib/billing-chart";
 
 const RANGE_OPTIONS = ["3 months", "30 days", "14 days"] as const satisfies readonly BillingRange[];
 
@@ -60,20 +54,8 @@ const CHART_CONFIG = {
 const AXIS_LABEL_COLOR = "#85878e";
 const GRID_LINE_COLOR = "#e7e7e9";
 
-function brushAxisMax(extent: { min: number; max: number }) {
-  const span = Math.max(
-    Math.abs(extent.max - extent.min),
-    Math.abs(extent.max),
-    1,
-  );
-  return Math.ceil(extent.max + span * 0.15);
-}
-
 const CHART_OPTIONS = {
-  grid: [
-    { left: 48, right: 40, top: 42, bottom: 94 },
-    { left: 8, right: 8, bottom: 6, height: 56, outerBoundsMode: "none" },
-  ],
+  grid: { left: 48, right: 40, top: 42, bottom: 32 },
   yAxis: [
     {
       type: "value",
@@ -90,10 +72,8 @@ const CHART_OPTIONS = {
         lineStyle: { color: GRID_LINE_COLOR, type: [3, 3], width: 1 },
       },
     },
-    { type: "value", gridIndex: 1, show: false, max: brushAxisMax },
     {
       type: "value",
-      gridIndex: 0,
       position: "right",
       min: 0,
       minInterval: 1,
@@ -106,7 +86,6 @@ const CHART_OPTIONS = {
       },
       splitLine: { show: false },
     },
-    { type: "value", gridIndex: 1, show: false, min: 0, max: brushAxisMax },
   ],
 } satisfies Record<string, unknown>;
 
@@ -124,37 +103,33 @@ const formatDateTick = (value: string) => {
 };
 
 export function UsageHistorySection() {
-  const rawCandles = useQuery(api.billing.threadBillingCandles, {});
-  const isLoading = rawCandles === undefined;
-
-  const candles = useMemo<ThreadBillingCandle[]>(
-    () =>
-      (rawCandles ?? []).map((row) => ({
-        ...row,
-        date: new Date(row.date),
-      })),
-    [rawCandles],
-  );
-
   const [selectedRange, setSelectedRange] = useState<BillingRange>("30 days");
-
-  const filteredCandles = useMemo(
-    () => filterCandlesByRange(sortCandlesAscending(candles), selectedRange),
-    [candles, selectedRange],
-  );
+  const history = useQuery(api.billing.usageHistory, { range: selectedRange });
+  const isLoading = history === undefined;
 
   const view = useMemo<UsageHistoryView>(
     () => ({
-      sessionCount: filteredCandles.length,
-      totalSpendKobo: filteredCandles.reduce(
-        (sum, candle) => sum + candle.chargedKobo,
+      sessionCount: (history ?? []).reduce(
+        (sum, row) => sum + row.session,
+        0,
+      ),
+      totalSpendKobo: (history ?? []).reduce(
+        (sum, row) => sum + row.spendKobo,
         0,
       ),
     }),
-    [filteredCandles],
+    [history],
   );
 
-  const chartData = useMemo(() => buildDailyUsageHistory(filteredCandles), [filteredCandles]);
+  const chartData = useMemo(
+    () =>
+      (history ?? []).map((row) => ({
+        date: row.date,
+        session: row.session,
+        price: Number((row.spendKobo / 100).toFixed(2)),
+      })),
+    [history],
+  );
 
   return (
     <section aria-labelledby="usage-history-heading">
@@ -260,11 +235,10 @@ export function UsageHistorySection() {
           >
             <EChartsComposedChart.Grid />
             <EChartsComposedChart.XAxis dataKey="date" tickFormatter={formatDateTick} />
-            <EChartsComposedChart.Brush formatLabel={formatDateTick} />
             <EChartsComposedChart.Legend isClickable />
             <EChartsComposedChart.Tooltip />
             <EChartsComposedChart.Bar
-              barProps={{ yAxisIndex: 2 }}
+              barProps={{ yAxisIndex: 1 }}
               dataKey="session"
               isClickable
             />

@@ -2,7 +2,7 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Id } from "./_generated/dataModel";
 import {
   internalMutation,
   internalQuery,
@@ -10,7 +10,11 @@ import {
   query,
 } from "./_generated/server";
 import { creditWalletKobo, readWalletBalances } from "./credits";
-import { sortCandlesAscending, buildThreadBillingCandle } from "../lib/billing-chart";
+import {
+  usageHistoryCutoffDay,
+  type BillingRange,
+  type UsageHistoryDay,
+} from "../lib/billing-chart";
 import { koboToNaira, nairaToKobo } from "../lib/billing";
 import { normalizeTopupPlan } from "../lib/invoice";
 
@@ -111,108 +115,29 @@ export const recentActivity = query({
   },
 });
 
-export const threadBillingCandles = query({
-  args: {},
-  handler: async (ctx) => {
+const billingRangeValidator = v.union(
+  v.literal("3 months"),
+  v.literal("30 days"),
+  v.literal("14 days"),
+);
+
+export const usageHistory = query({
+  args: { range: billingRangeValidator },
+  handler: async (ctx, { range }): Promise<UsageHistoryDay[]> => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) return [];
-    const activities = await ctx.db
-      .query("threadActivity")
-      .withIndex("by_user_activity", (q) => q.eq("userId", userId))
-      .filter((q) => q.neq(q.field("status"), "draft"))
-      .order("desc")
-      .take(500);
-
-    const candles = await Promise.all(
-      activities.map(async (activity) => {
-        const [reservations, browserRuns] = await Promise.all([
-          ctx.db
-            .query("usageReservations")
-            .withIndex("by_scope_status", (q) =>
-              q.eq("scopeKey", `thread:${activity.threadId}`),
-            )
-            .collect(),
-          ctx.db
-            .query("browserUseRuns")
-            .withIndex("by_user_thread", (q) =>
-              q.eq("userId", userId).eq("threadId", activity.threadId),
-            )
-            .collect(),
-        ]);
-        const browserReservations = await Promise.all(
-          browserRuns.map(async (run) => {
-            const reservationId = run.reservationId;
-            if (!reservationId) return null;
-            const reservation = await ctx.db.get(reservationId);
-            return reservation?.userId === userId ? reservation : null;
-          }),
-        );
-        for (const reservation of browserReservations) {
-          if (reservation) reservations.push(reservation);
-        }
-        const uniqueReservations = Array.from(
-          new Map(reservations.map((row) => [row._id, row])).values(),
-        );
-        const events = await Promise.all(
-          uniqueReservations.map(async (reservation) => {
-            const event = reservation.usageEventId
-              ? await ctx.db.get(reservation.usageEventId)
-              : null;
-            return (
-              event ??
-              (await ctx.db
-                .query("usageEvents")
-                .withIndex("by_reservation", (q) =>
-                  q.eq("reservationId", reservation._id),
-                )
-                .first())
-            );
-          }),
-        );
-        const usageEvents = events.filter(
-          (event): event is Doc<"usageEvents"> => event !== null,
-        );
-        const positiveCharges = usageEvents
-          .map((event) => event.chargeKobo)
-          .filter((charge) => charge > 0);
-        const candle = buildThreadBillingCandle({
-          threadId: activity.threadId,
-          title: activity.title ?? null,
-          date: activity.lastActivityAt,
-          totalHeldKobo: uniqueReservations.reduce(
-            (sum, row) => sum + row.amountKobo,
-            0,
-          ),
-          totalChargedKobo: usageEvents.reduce(
-            (sum, row) => sum + row.chargeKobo,
-            0,
-          ),
-          totalProviderCostKobo: usageEvents.reduce(
-            (sum, row) => sum + row.actualKobo,
-            0,
-          ),
-          underRecoveryKobo: usageEvents.reduce(
-            (sum, row) => sum + row.underRecoveryKobo,
-            0,
-          ),
-          lowestSingleChargeKobo:
-            positiveCharges.length > 0 ? Math.min(...positiveCharges) : 0,
-          actionCount: usageEvents.length,
-          turnCount: usageEvents.filter((event) => event.operation === "chat")
-            .length,
-          browserUse: uniqueReservations.some(
-            (row) => row.operation === "browser_use",
-          ),
-          spreadsheetCharge: uniqueReservations.some(
-            (row) => row.operation === "custom_tool",
-          ),
-        });
-        return candle;
-      }),
-    );
-    return sortCandlesAscending(candles).map((candle) => ({
-      ...candle,
-      date: candle.date.getTime(),
+    const cutoffDay = usageHistoryCutoffDay(range as BillingRange);
+    const rows = await ctx.db
+      .query("usageDaily")
+      .withIndex("by_user_day", (q) =>
+        q.eq("userId", userId).gte("day", cutoffDay),
+      )
+      .filter((q) => q.gt(q.field("sessionCount"), 0))
+      .collect();
+    return rows.map((row) => ({
+      date: row.day,
+      session: row.sessionCount,
+      spendKobo: row.chargedKobo,
     }));
   },
 });

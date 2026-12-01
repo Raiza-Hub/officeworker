@@ -30,6 +30,7 @@ import {
 } from "./credits";
 import { isSpreadsheetAttachment } from "../lib/attachments";
 import { BILLING_CONFIG } from "../lib/billing";
+import { touchUsageSession } from "./usage";
 
 const MAX_TITLE_PROMPT_CHARS = 2000;
 
@@ -149,6 +150,7 @@ async function ensureChatTurnReserved(
     operation: "chat",
     amountKobo: chatHoldKobo,
     scopeKey: `thread:${args.threadId}`,
+    threadId: args.threadId,
     metadata: { threadId: args.threadId, prompt: args.prompt.slice(0, 200) },
   });
 
@@ -171,6 +173,7 @@ async function reserveSpreadsheetHoldsCore(
     hold: {
       key: string;
       scopeKey: string;
+      threadId: string;
       metadata: {
         threadId: string;
         promptMessageId: string;
@@ -193,6 +196,7 @@ async function reserveSpreadsheetHoldsCore(
       hold: {
         key: `custom_tool:spreadsheet:${args.keyPrefix}:${attachment.key}`,
         scopeKey: `thread:${args.threadId}`,
+        threadId: args.threadId,
         metadata: {
           threadId: args.threadId,
           promptMessageId: args.promptMessageId,
@@ -422,10 +426,12 @@ export const sendMessage = mutation({
       );
     }
     if (activity !== null) {
+      const activityAt = Date.now();
       await ctx.db.patch(activity._id, {
         status: "active",
-        lastActivityAt: Date.now(),
+        lastActivityAt: activityAt,
       });
+      await touchUsageSession(ctx, userId, args.threadId, activityAt);
     }
     if (isFirstMessage) {
       await ctx.scheduler.runAfter(
@@ -706,10 +712,12 @@ export const editMessage = mutation({
       .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
       .first();
     if (activity) {
+      const activityAt = Date.now();
       await ctx.db.patch(activity._id, {
         status: "active",
-        lastActivityAt: Date.now(),
+        lastActivityAt: activityAt,
       });
+      await touchUsageSession(ctx, userId, args.threadId, activityAt);
     }
 
     if (isFirstPrompt) {
@@ -883,10 +891,12 @@ export const regenerateReply = mutation({
       .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
       .first();
     if (activity) {
+      const activityAt = Date.now();
       await ctx.db.patch(activity._id, {
         status: "active",
-        lastActivityAt: Date.now(),
+        lastActivityAt: activityAt,
       });
+      await touchUsageSession(ctx, userId, args.threadId, activityAt);
     }
 
     await ctx.scheduler.runAfter(0, internal.chatActions.generateReply, {

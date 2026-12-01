@@ -154,6 +154,7 @@ export default defineSchema({
     key: v.string(),
     operation: billingOperationValidator,
     scopeKey: v.optional(v.string()),
+    threadId: v.optional(v.string()),
     amountKobo: v.number(),
     usdToNgn: v.number(),
     markupPct: v.number(),
@@ -174,6 +175,7 @@ export default defineSchema({
   usageEvents: defineTable({
     userId: v.id("users"),
     reservationId: v.id("usageReservations"),
+    threadId: v.optional(v.string()),
     operation: billingOperationValidator,
     providerCostUsd: v.number(),
     usdToNgn: v.number(),
@@ -190,6 +192,31 @@ export default defineSchema({
     .index("by_user_created", ["userId", "createdAt"])
     .index("by_reservation", ["reservationId"])
     .index("by_idempotency", ["idempotencyKey"]),
+
+  usageSessions: defineTable({
+    userId: v.id("users"),
+    threadId: v.string(),
+    createdAt: v.number(),
+    lastActivityAt: v.number(),
+    lastActivityDay: v.string(),
+  })
+    .index("by_thread", ["threadId"])
+    .index("by_user_activity", ["userId", "lastActivityAt"])
+    .index("by_user_day", ["userId", "lastActivityDay"]),
+
+  usageDaily: defineTable({
+    userId: v.id("users"),
+    day: v.string(),
+    sessionCount: v.number(),
+    chargedKobo: v.number(),
+    providerCostKobo: v.number(),
+    underRecoveryKobo: v.number(),
+    actionCount: v.number(),
+    turnCount: v.number(),
+    browserUseCount: v.number(),
+    spreadsheetCount: v.number(),
+    lastEventAt: v.number(),
+  }).index("by_user_day", ["userId", "day"]),
 
   settlementOutbox: defineTable({
     reservationId: v.id("usageReservations"),

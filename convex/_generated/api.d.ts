@@ -31,6 +31,7 @@ import type * as http from "../http.js";
 import type * as paymentReports from "../paymentReports.js";
 import type * as portalAdapter from "../portalAdapter.js";
 import type * as r2 from "../r2.js";
+import type * as usage from "../usage.js";
 import type * as users from "../users.js";
 import type * as workspace from "../workspace.js";
 import type * as workspaceActions from "../workspaceActions.js";
@@ -66,6 +67,7 @@ declare const fullApi: ApiFromModules<{
   paymentReports: typeof paymentReports;
   portalAdapter: typeof portalAdapter;
   r2: typeof r2;
+  usage: typeof usage;
   users: typeof users;
   workspace: typeof workspace;
   workspaceActions: typeof workspaceActions;
