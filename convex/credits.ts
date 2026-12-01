@@ -17,6 +17,7 @@ import {
   usdForKobo,
   type BillingOperation,
 } from "../lib/billing";
+import { recordUsageEvent, reservationThreadId } from "./usage";
 
 type ActiveBilling = {
   config: Doc<"billingConfigVersions">;
@@ -198,6 +199,7 @@ export type ReserveCreditsArgs = {
   operation: BillingOperation;
   amountKobo: number;
   scopeKey?: string;
+  threadId?: string;
   metadata?: unknown;
 };
 
@@ -247,6 +249,7 @@ export async function reserveCreditsCore(
       key: args.key,
       operation: args.operation,
       scopeKey: args.scopeKey,
+      threadId: args.threadId,
       amountKobo: args.amountKobo,
       usdToNgn: fxRate.usdToNgn,
       markupPct: config.markupPct,
@@ -286,6 +289,7 @@ export const reserveCredits = internalMutation({
     operation: billingOperationValidator,
     amountKobo: v.number(),
     scopeKey: v.optional(v.string()),
+    threadId: v.optional(v.string()),
     metadata: v.optional(v.any()),
   },
   handler: async (ctx, args) => await reserveCreditsCore(ctx, args),
@@ -295,6 +299,7 @@ type ReserveCustomToolHoldArgs = {
   userId: Id<"users">;
   key: string;
   scopeKey?: string;
+  threadId?: string;
   metadata?: unknown;
   providerRef?: string;
 };
@@ -367,6 +372,7 @@ export async function reserveCustomToolHoldsCore(
         key: hold.key,
         operation: "custom_tool",
         scopeKey: hold.scopeKey,
+        threadId: hold.threadId,
         amountKobo,
         usdToNgn: fxRate.usdToNgn,
         markupPct: config.markupPct,
@@ -414,6 +420,7 @@ export const reserveCustomToolHold = internalMutation({
     userId: v.id("users"),
     key: v.string(),
     scopeKey: v.optional(v.string()),
+    threadId: v.optional(v.string()),
     metadata: v.optional(v.any()),
     providerRef: v.optional(v.string()),
   },
@@ -427,6 +434,7 @@ export const reserveCustomToolHolds = internalMutation({
       v.object({
         key: v.string(),
         scopeKey: v.optional(v.string()),
+        threadId: v.optional(v.string()),
         metadata: v.optional(v.any()),
         providerRef: v.optional(v.string()),
       }),
@@ -697,9 +705,10 @@ export async function settleReservationCore(args: SettleReservationCoreArgs) {
     flatChargeKobo: input.flatChargeKobo,
   });
   const timestamp = now();
-  const usageEventId = await ctx.db.insert("usageEvents", {
+  const usageEventId = await recordUsageEvent(ctx, {
     userId: reservation.userId,
     reservationId: reservation._id,
+    threadId: reservationThreadId(reservation),
     operation: reservation.operation,
     providerCostUsd: input.providerCostUsd,
     usdToNgn: reservation.usdToNgn,
@@ -914,9 +923,10 @@ export async function settleCustomToolHoldsCore(
     );
   }
   const newWrites = newPlans.map(async (plan) => {
-    const usageEventId = await ctx.db.insert("usageEvents", {
+    const usageEventId = await recordUsageEvent(ctx, {
       userId,
       reservationId: plan.reservation._id,
+      threadId: reservationThreadId(plan.reservation),
       operation: plan.reservation.operation,
       providerCostUsd: usdForKobo(plan.reservation.amountKobo, plan.fx),
       usdToNgn: plan.reservation.usdToNgn,

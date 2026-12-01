@@ -1,8 +1,12 @@
+import { createThread } from "@convex-dev/agent";
+import componentTest from "@convex-dev/agent/test";
 import { convexTest, type TestConvex } from "convex-test";
 import { describe, expect, test } from "vitest";
-import { api, internal } from "../convex/_generated/api";
+import { api, components, internal } from "../convex/_generated/api";
 import schema from "../convex/schema";
+import { touchUsageSession } from "../convex/usage";
 import { BILLING_CONFIG } from "../lib/billing";
+import { utcDay } from "../lib/billing-chart";
 
 const modules = import.meta.glob("../convex/**/*.ts");
 
@@ -34,6 +38,16 @@ async function seedWallet(
       reservedKobo: 0,
       updatedAt: Date.now(),
     });
+  });
+}
+
+async function seedAgentThread(
+  t: Test,
+  userId: Awaited<ReturnType<typeof seedUser>>,
+) {
+  componentTest.register(t, "agent");
+  return await t.mutation(async (ctx) => {
+    return await createThread(ctx, components.agent, { userId });
   });
 }
 
@@ -166,170 +180,245 @@ describe("usage billing convex seams", () => {
     expect(events).toHaveLength(0);
   });
 
-  test("thread candles aggregate chat, custom tool, and browser use", async () => {
+  test("usage history rolls up chat, custom tool, and browser spend", async () => {
     const t = convexTest(schema, modules);
     const userId = await seedUser(t);
     await seedWallet(t, userId, 10_000);
     const now = Date.now();
+    const threadId = "thread-1";
 
     const chatReservationId = await t.mutation(internal.credits.reserveCredits, {
       userId,
       key: "chat:message-1",
       operation: "chat",
       amountKobo: 1_000,
-      scopeKey: "thread:thread-1",
+      scopeKey: `thread:${threadId}`,
+      threadId,
     });
     const customReservationId = await t.mutation(internal.credits.reserveCustomToolHold, {
       userId,
       key: "custom-tool:spreadsheet:message-1:file-1",
-      scopeKey: "thread:thread-1",
+      scopeKey: `thread:${threadId}`,
+      threadId,
     });
     const browserReservationId = await t.mutation(internal.credits.reserveCredits, {
       userId,
       key: "browser:job-1",
       operation: "browser_use",
       amountKobo: 400,
+      threadId,
     });
+
+    const chatSettled = await t.mutation(internal.credits.settleReservation, {
+      reservationId: chatReservationId,
+      providerCostUsd: 0.1,
+      idempotencyKey: "chat:message-1",
+    });
+    expect(chatSettled).toEqual({ chargedKobo: 1_000, applied: true });
+
+    const customSettled = await t.mutation(internal.credits.settleCustomToolHold, {
+      reservationId: customReservationId,
+      providerRef: "message-1",
+      idempotencyKey: "custom_tool:message-1:file-1",
+    });
+    expect(customSettled).toEqual({
+      chargedKobo: BILLING_CONFIG.customToolCapKobo,
+      applied: true,
+    });
+
+    const browserSettled = await t.mutation(internal.credits.settleReservation, {
+      reservationId: browserReservationId,
+      providerCostUsd: 0.01,
+      idempotencyKey: "browser:job-1",
+    });
+    expect(browserSettled.chargedKobo).toBe(400);
+
+    await t.run(async (ctx) => {
+      await touchUsageSession(ctx, userId, threadId, now);
+    });
+
+    const history = await t
+      .withIdentity({ subject: userId })
+      .query(api.billing.usageHistory, { range: "14 days" });
+    expect(history).toEqual([
+      {
+        date: utcDay(now),
+        session: 1,
+        spendKobo: 3_400,
+      },
+    ]);
+
+    await t.mutation(internal.credits.settleReservation, {
+      reservationId: chatReservationId,
+      providerCostUsd: 0.1,
+      idempotencyKey: "chat:message-1",
+    });
+
+    const afterRetry = await t
+      .withIdentity({ subject: userId })
+      .query(api.billing.usageHistory, { range: "14 days" });
+    expect(afterRetry).toEqual(history);
+  });
+
+  test("deleting a chat and wiping browser data keep usage history intact", async () => {
+    const t = convexTest(schema, modules);
+    const userId = await seedUser(t);
+    await seedWallet(t, userId, 10_000);
+    const now = Date.now();
+    const threadId = await seedAgentThread(t, userId);
 
     await t.run(async (ctx) => {
       await ctx.db.insert("threadActivity", {
         userId,
-        threadId: "thread-1",
+        threadId,
         title: "Test thread",
+        status: "active",
         lastActivityAt: now,
       });
-
-      const rows = [
-        {
-          reservationId: chatReservationId,
-          operation: "chat" as const,
-          actualKobo: 1_000,
-          chargeKobo: 800,
-          underRecoveryKobo: 200,
-          idempotencyKey: "chat:message-1",
-        },
-        {
-          reservationId: customReservationId,
-          operation: "custom_tool" as const,
-          actualKobo: 2_000,
-          chargeKobo: 2_000,
-          underRecoveryKobo: 0,
-          idempotencyKey: "custom_tool:message-1:file-1",
-        },
-        {
-          reservationId: browserReservationId,
-          operation: "browser_use" as const,
-          actualKobo: 400,
-          chargeKobo: 400,
-          underRecoveryKobo: 0,
-          idempotencyKey: "browser:job-1",
-        },
-      ];
-
-      for (const row of rows) {
-        const reservation = await ctx.db.get(row.reservationId);
-        if (!reservation) throw new Error("Missing reservation");
-        const eventId = await ctx.db.insert("usageEvents", {
-          userId,
-          reservationId: row.reservationId,
-          operation: row.operation,
-          providerCostUsd: 0,
-          usdToNgn: reservation.usdToNgn,
-          markupPct: reservation.markupPct,
-          actualKobo: row.actualKobo,
-          chargeKobo: row.chargeKobo,
-          underRecoveryKobo: row.underRecoveryKobo,
-          idempotencyKey: row.idempotencyKey,
-          fxRateId: reservation.fxRateId,
-          createdAt: now,
-        });
-        await ctx.db.patch(row.reservationId, {
-          status: "settled",
-          usageEventId: eventId,
-          updatedAt: now,
-        });
-      }
-
-      const sessionId = await ctx.db.insert("browserUseSessions", {
-        userId,
-        adapterId: "test",
-        portalUrl: "https://example.com",
-        threadId: "thread-1",
-        goal: "Test browser use",
-        status: "completed",
-        createdAt: now,
-        updatedAt: now,
-      });
-      await ctx.db.insert("browserUseRuns", {
-        userId,
-        threadId: "thread-1",
-        sessionId,
-        providerRunId: "browser-run-1",
-        intent: "portal_task",
-        phase: "completed",
-        status: "completed",
-        reservationId: browserReservationId,
-        startedAt: now,
-        createdAt: now,
-        updatedAt: now,
-      });
     });
 
-    const candles = await t
-      .withIdentity({ subject: userId })
-      .query(api.billing.threadBillingCandles, {});
-
-    expect(candles).toHaveLength(1);
-    expect(candles[0]).toMatchObject({
-      threadId: "thread-1",
-      title: "Test thread",
-      heldKobo: 3_400,
-      chargedKobo: 3_200,
-      providerCostKobo: 3_400,
-      lowestSingleChargeKobo: 400,
-      underRecoveryKobo: 200,
-      actionCount: 3,
-      turnCount: 1,
-      browserUse: true,
-      spreadsheetCharge: true,
+    const browserReservationId = await t.mutation(internal.credits.reserveCredits, {
+      userId,
+      key: "browser:job-survives-delete",
+      operation: "browser_use",
+      amountKobo: 400,
+      threadId,
     });
+    await t.mutation(internal.credits.settleReservation, {
+      reservationId: browserReservationId,
+      providerCostUsd: 0.01,
+      idempotencyKey: "browser:job-survives-delete",
+    });
+    await t.run(async (ctx) => {
+      await touchUsageSession(ctx, userId, threadId, now);
+    });
+
+    const authed = t.withIdentity({ subject: userId });
+    const before = await authed.query(api.billing.usageHistory, {
+      range: "14 days",
+    });
+    expect(before).toEqual([
+      { date: utcDay(now), session: 1, spendKobo: 400 },
+    ]);
+
+    await authed.mutation(api.chat.deleteThread, { threadId });
+
+    const afterDelete = await authed.query(api.billing.usageHistory, {
+      range: "14 days",
+    });
+    expect(afterDelete).toEqual(before);
+
+    const remaining = await t.run(async (ctx) => ({
+      reservations: await ctx.db.query("usageReservations").collect(),
+      events: await ctx.db.query("usageEvents").collect(),
+      sessions: await ctx.db.query("usageSessions").collect(),
+      activities: await ctx.db.query("threadActivity").collect(),
+    }));
+    expect(remaining.activities).toHaveLength(0);
+    expect(remaining.reservations).toHaveLength(1);
+    expect(remaining.events).toHaveLength(1);
+    expect(remaining.sessions).toHaveLength(1);
+
+    await t.mutation(internal.admin.resetBrowserUseData, {
+      confirm: "RESET_BROWSER_USE_DATA",
+    });
+
+    const afterAdminReset = await authed.query(api.billing.usageHistory, {
+      range: "14 days",
+    });
+    expect(afterAdminReset).toEqual(before);
   });
 
-  test("thread candles exclude draft threads", async () => {
+  test("usage history omits days without chat sessions", async () => {
     const t = convexTest(schema, modules);
     const userId = await seedUser(t);
     const now = Date.now();
 
     await t.run(async (ctx) => {
-      await ctx.db.insert("threadActivity", {
+      await ctx.db.insert("usageDaily", {
         userId,
-        threadId: "draft-thread",
-        title: "",
-        status: "draft",
-        lastActivityAt: now,
-      });
-      await ctx.db.insert("threadActivity", {
-        userId,
-        threadId: "active-thread",
-        title: "Active thread",
-        status: "active",
-        lastActivityAt: now - 1_000,
-      });
-      await ctx.db.insert("threadActivity", {
-        userId,
-        threadId: "legacy-thread",
-        title: "Legacy thread",
-        lastActivityAt: now - 2_000,
+        day: utcDay(now),
+        sessionCount: 0,
+        chargedKobo: 123,
+        providerCostKobo: 100,
+        underRecoveryKobo: 0,
+        actionCount: 1,
+        turnCount: 1,
+        browserUseCount: 0,
+        spreadsheetCount: 0,
+        lastEventAt: now,
       });
     });
 
-    const candles = await t
+    const history = await t
       .withIdentity({ subject: userId })
-      .query(api.billing.threadBillingCandles, {});
+      .query(api.billing.usageHistory, { range: "14 days" });
 
-    expect(candles.map((candle) => candle.threadId)).toEqual([
-      "legacy-thread",
-      "active-thread",
+    expect(history).toEqual([]);
+  });
+
+  test("same thread across UTC days keeps prior day session", async () => {
+    const t = convexTest(schema, modules);
+    const userId = await seedUser(t);
+    await seedWallet(t, userId, 10_000);
+    const dayOne = Date.UTC(2026, 11, 1, 12, 0, 0);
+    const dayTwo = Date.UTC(2026, 11, 2, 12, 0, 0);
+
+    const reservationId = await t.mutation(internal.credits.reserveCredits, {
+      userId,
+      key: "chat:cross-day",
+      operation: "chat",
+      amountKobo: 1_000,
+      scopeKey: "thread:cross-day",
+      threadId: "cross-day",
+    });
+    await t.mutation(internal.credits.settleReservation, {
+      reservationId,
+      providerCostUsd: 0.1,
+      idempotencyKey: "chat:cross-day",
+    });
+
+    await t.run(async (ctx) => {
+      await touchUsageSession(ctx, userId, "cross-day", dayOne);
+      await touchUsageSession(ctx, userId, "cross-day", dayTwo);
+    });
+
+    const history = await t
+      .withIdentity({ subject: userId })
+      .query(api.billing.usageHistory, { range: "3 months" });
+
+    expect(history).toEqual([
+      { date: "2026-12-01", session: 1, spendKobo: 1_000 },
+      { date: "2026-12-02", session: 1, spendKobo: 0 },
+    ]);
+  });
+
+  test("released holds do not count as usage spend", async () => {
+    const t = convexTest(schema, modules);
+    const userId = await seedUser(t);
+    await seedWallet(t, userId, 10_000);
+    const now = Date.now();
+
+    const reservationId = await t.mutation(internal.credits.reserveCustomToolHold, {
+      userId,
+      key: "custom-tool:released",
+      scopeKey: "thread:thread-released",
+      threadId: "thread-released",
+    });
+    await t.mutation(internal.credits.releaseReservation, {
+      reservationId,
+      reason: "cancelled_before_start",
+    });
+    await t.run(async (ctx) => {
+      await touchUsageSession(ctx, userId, "thread-released", now);
+    });
+
+    const history = await t
+      .withIdentity({ subject: userId })
+      .query(api.billing.usageHistory, { range: "14 days" });
+
+    expect(history).toEqual([
+      { date: utcDay(now), session: 1, spendKobo: 0 },
     ]);
   });
 

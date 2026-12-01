@@ -380,8 +380,10 @@ async function startRunForSession(args: {
     operation: "browser_use",
     amountKobo: holdKobo,
     scopeKey: `session:${String(session._id)}`,
+    threadId: session.threadId ?? undefined,
     metadata: {
       sessionId: session._id,
+      threadId: session.threadId ?? undefined,
       intent,
       maxCostUsd: BILLING_CONFIG.browserUseMaxCostUsd,
     },
