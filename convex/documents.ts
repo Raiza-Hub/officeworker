@@ -17,13 +17,13 @@ function deriveKind(type: string, name: string) {
   const t = type.toLowerCase();
   if (t.includes("pdf")) return "pdf";
   if (t.includes("wordprocessingml") || t.includes("msword")) return "word";
-  if (t.includes("spreadsheetml") || t.includes("ms-excel") || t.includes("csv")) return "sheet";
+  if (t.includes("spreadsheetml") || t.includes("ms-excel") || t.includes("csv")) return "spreadsheet";
   if (t.includes("presentationml") || t.includes("ms-powerpoint")) return "slide";
   if (t.startsWith("image/")) return "image";
   const ext = name.toLowerCase().split(".").pop() ?? "";
   if (ext === "pdf") return "pdf";
   if (ext === "doc" || ext === "docx") return "word";
-  if (ext === "xls" || ext === "xlsx" || ext === "csv") return "sheet";
+  if (ext === "xls" || ext === "xlsx" || ext === "csv") return "spreadsheet";
   if (ext === "ppt" || ext === "pptx") return "slide";
   if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "heic"].includes(ext)) return "image";
   return "other";

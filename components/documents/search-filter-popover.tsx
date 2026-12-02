@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import { m, useReducedMotion } from "motion/react";
 import { SlidersHorizontal } from "lucide-react";
 import GlideSelect from "@/components/ui/glide-select";
-import SquishSwitch from "@/components/ui/squish-switch";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   activeDocumentFilterCount,
@@ -20,7 +19,7 @@ const TYPE_OPTIONS: { value: DocumentKind; label: string; tag?: string }[] = [
   { value: "all", label: "Any" },
   { value: "pdf", label: "PDF", tag: "Print" },
   { value: "word", label: "Word", tag: "Editable" },
-  { value: "sheet", label: "Spreadsheets", tag: "Data" },
+  { value: "spreadsheet", label: "Spreadsheets", tag: "Data" },
   { value: "slide", label: "Slides", tag: "Deck" },
   { value: "image", label: "Images", tag: "Media" },
   { value: "other", label: "Other", tag: "Misc" },
@@ -131,24 +130,6 @@ export function SearchFilterPopover({
               const date = value as DocumentDateRange;
               onFiltersChange?.({ ...filters, date, createdAfter: createdAfterFor(date) });
             }}
-          />
-        </FilterRow>
-        <FilterRow label="Show uploads in progress">
-          <SquishSwitch
-            checked={filters.showUploading}
-            onChange={(checked) => onFiltersChange?.({ ...filters, showUploading: checked })}
-            ariaLabel="Show uploads in progress"
-            width={32}
-            height={18}
-            radius={9}
-            speed={50}
-            stretch={36}
-            hoverScale={1.035}
-            colorDuration={320}
-            trackColor="#e5e5e7"
-            trackOnColor="#6874db"
-            thumbColor="#ffffff"
-            thumbOnColor="#ffffff"
           />
         </FilterRow>
         {isActive ? (
