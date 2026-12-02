@@ -1,16 +1,18 @@
 "use client";
 
-import { getFileExtension } from "@/lib/file-types";
-import { resolveThumbnailKind } from "./thumbnail-kind";
-import { ThumbnailVariant } from "./thumbnail-variants";
+import { getPreviewKind } from "@/lib/file-types";
+import { IconFileThumbnail } from "./icon-thumbnail";
+import { ImageAttachmentThumbnail } from "./image-thumbnail";
 import type { AttachmentThumbnailPreviewProps } from "./types";
 
 export function AttachmentThumbnailPreview(
   props: AttachmentThumbnailPreviewProps,
 ) {
-  const kind = resolveThumbnailKind(
-    props.attachment,
-    getFileExtension(props.attachment.name),
-  );
-  return <ThumbnailVariant kind={kind} {...props} />;
+  if (
+    getPreviewKind(props.attachment.name, props.attachment.mediaType) ===
+    "image"
+  ) {
+    return <ImageAttachmentThumbnail {...props} />;
+  }
+  return <IconFileThumbnail {...props} />;
 }
