@@ -2,7 +2,6 @@
 
 import { useEffect, useRef } from "react";
 import { LoaderCircle } from "lucide-react";
-import { m, useReducedMotion } from "motion/react";
 import { useConvexAuth } from "convex/react";
 import { usePaginatedQuery } from "convex-helpers/react/cache/hooks";
 import { api } from "@/convex/_generated/api";
@@ -14,7 +13,6 @@ const PAGE_SIZE = 20;
 
 export function ChatHistoryList() {
   const { isAuthenticated } = useConvexAuth();
-  const reduceMotion = useReducedMotion();
   const { results, status, loadMore } = usePaginatedQuery(
     api.chat.listThreads,
     isAuthenticated ? {} : "skip",
@@ -52,40 +50,26 @@ export function ChatHistoryList() {
   }
 
   return (
-    <m.div
-      initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
-      animate={reduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
-      transition={
-        reduceMotion
-          ? { duration: 0 }
-          : { duration: 0.22, ease: [0.16, 1, 0.3, 1] }
-      }
-    >
+    <div>
       <ul className="flex flex-col gap-px">
         {results.map((thread) => (
           <ChatHistoryRow
             key={thread.threadId}
             threadId={thread.threadId}
             name={thread.title?.trim() || "New chat"}
-            awaitingApproval={thread.awaitingApproval}
           />
         ))}
       </ul>
       {status === "LoadingMore" && (
-        <m.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: reduceMotion ? 0 : 0.15, ease: "easeOut" }}
-          className="flex items-center justify-center py-2"
-        >
+        <div className="flex items-center justify-center py-2">
           <LoaderCircle
             aria-label="Loading more chats"
             className="size-4 animate-spin text-muted-foreground"
             strokeWidth={2}
           />
-        </m.div>
+        </div>
       )}
       <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
-    </m.div>
+    </div>
   );
 }

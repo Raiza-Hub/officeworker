@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { AlertCircle, ArrowRight, Pencil, X } from "lucide-react";
+import { AlertCircle, ArrowRight, PencilLine, X } from "lucide-react";
 import { m } from "motion/react";
 import type { BillingNoticeData } from "./billing-notice-utils";
 
@@ -14,7 +14,7 @@ export function BillingNotice({
   onDismiss?: () => void;
   dismissLabel?: string;
 }) {
-  const Icon = notice.code === "EDITING" ? Pencil : AlertCircle;
+  const Icon = notice.code === "EDITING" ? PencilLine : AlertCircle;
   return (
     <m.div
       role="alert"

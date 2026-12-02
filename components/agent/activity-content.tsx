@@ -10,7 +10,7 @@ export function ActivityText({ text }: { text: string }) {
   if (!displayText) return null;
 
   return (
-    <p className="m-0 max-w-none whitespace-pre-wrap text-sm leading-5.5 text-ink">
+    <p className="m-0 w-full max-w-none whitespace-pre-wrap break-words text-sm leading-5.5 text-ink">
       {displayText}
     </p>
   );
@@ -28,9 +28,9 @@ export function ActivityContent({
   let textOrdinal = 0;
   let toolOrdinal = 0;
   return (
-    <div className="mt-2 flex flex-col gap-2 border-l border-border pl-3">
+    <div className="mt-2 flex w-full min-w-0 flex-col gap-2 border-l border-border pl-3">
       {reasoning ? (
-        <p className="m-0 max-w-none whitespace-pre-wrap text-sm leading-5.5 text-text-secondary">
+        <p className="m-0 w-full max-w-none whitespace-pre-wrap break-words text-sm leading-5.5 text-text-secondary">
           {reasoning}
         </p>
       ) : null}

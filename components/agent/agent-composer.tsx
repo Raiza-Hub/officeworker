@@ -133,10 +133,10 @@ function ComposerAttachmentList({
   return (
     <ul
       aria-label="Attached files"
-      className="mb-2 flex list-none flex-wrap gap-x-2 gap-y-2 p-0"
+      className="mb-2 flex w-full min-w-0 list-none flex-nowrap items-start gap-2 overflow-x-auto p-0"
     >
       {attachments.map((attachment) => (
-        <li key={attachment.key}>
+        <li key={attachment.key} className="shrink-0">
           <AttachmentThumbnail
             attachment={attachment}
             onPreview={() => onPreview(attachment)}
@@ -145,7 +145,7 @@ function ComposerAttachmentList({
         </li>
       ))}
       {pendingAttachments.map((attachment) => (
-        <li key={attachment.id}>
+        <li key={attachment.id} className="shrink-0">
           <AttachmentThumbnail
             attachment={attachment}
             isUploading
@@ -279,7 +279,7 @@ export function AgentComposer({
       }}
       className="relative z-10 w-full"
     >
-      <div className="flex min-h-28.5 flex-col rounded-[11px] border border-border bg-white p-3 shadow-[0_1px_2px_rgba(0,0,0,0.035)] transition-[border-color,box-shadow] focus-within:border-[#d9dae0] focus-within:shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
+      <div className="flex min-h-28.5 min-w-0 flex-col rounded-[11px] border border-border bg-white p-3 shadow-[0_1px_2px_rgba(0,0,0,0.035)] transition-[border-color,box-shadow] focus-within:border-[#d9dae0] focus-within:shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
         <ComposerAttachmentList
           attachments={attachments}
           pendingAttachments={pendingAttachments}

@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, Pencil, RotateCcw } from "lucide-react";
+import { Check, Copy, PencilLine, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -89,7 +89,7 @@ export function MessageActions({
           title="Edit"
           className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[#8a8d95] transition-colors hover:bg-black/5 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
         >
-          <Pencil aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={2} />
+          <PencilLine aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={2} />
         </button>
       )}
     </div>
