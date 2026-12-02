@@ -501,6 +501,7 @@ export const startUploadJob = action({
     if (file.kind !== "upload_candidate" || file.status !== "available") {
       throw new Error("Upload file is not available");
     }
+    if (!file.sessionId) throw new Error("Browser session not found");
     const session = await ctx.runQuery(internal.browserUseRuns.getSessionInternal, {
       sessionId: file.sessionId,
     });
@@ -966,6 +967,9 @@ export const getWorkspaceDownloadUrl = action({
     if (file.kind !== "output" || file.status !== "available") {
       throw new Error("File is not available");
     }
+    // Agent-edited copies (edit_file without a Browser Use session) have no
+    // workspace; the client falls back to downloading from storage.
+    if (!file.sessionId) throw new Error("Workspace not found");
 
     const session = (await ctx.runQuery(
       internal.browserUseRuns.getSessionInternal,

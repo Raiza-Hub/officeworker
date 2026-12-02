@@ -1062,26 +1062,12 @@ export const listThreads = query({
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Not authenticated");
-    const threads = await ctx.db
+    return await ctx.db
       .query("threadActivity")
       .withIndex("by_user_activity", (q) => q.eq("userId", userId))
       .filter((q) => q.neq(q.field("status"), "draft"))
       .order("desc")
       .paginate(args.paginationOpts);
-    const page = await Promise.all(
-      threads.page.map(async (thread) => {
-        const awaitingApproval = await ctx.db
-          .query("browserUseFiles")
-          .withIndex("by_user_thread", (q) =>
-            q.eq("userId", userId).eq("threadId", thread.threadId),
-          )
-          .filter((q) => q.eq(q.field("kind"), "upload_candidate"))
-          .filter((q) => q.eq(q.field("status"), "available"))
-          .first();
-        return { ...thread, awaitingApproval: awaitingApproval !== null };
-      }),
-    );
-    return { ...threads, page };
   },
 });
 

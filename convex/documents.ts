@@ -2,6 +2,8 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
+import { removeAgentFileByKey } from "./agentFilesDb";
+import { deriveKind, deriveSizeBucket } from "./fileKinds";
 
 type SearchFilterBuilder = {
   search: (field: "name", term: string) => SearchFilterBuilder;
@@ -12,28 +14,6 @@ type IndexRangeBuilder = {
   eq: (field: "ownerId", value: string) => IndexRangeBuilder;
   gte: (field: "_creationTime", value: number) => IndexRangeBuilder;
 };
-
-function deriveKind(type: string, name: string) {
-  const t = type.toLowerCase();
-  if (t.includes("pdf")) return "pdf";
-  if (t.includes("wordprocessingml") || t.includes("msword")) return "word";
-  if (t.includes("spreadsheetml") || t.includes("ms-excel") || t.includes("csv")) return "spreadsheet";
-  if (t.includes("presentationml") || t.includes("ms-powerpoint")) return "slide";
-  if (t.startsWith("image/")) return "image";
-  const ext = name.toLowerCase().split(".").pop() ?? "";
-  if (ext === "pdf") return "pdf";
-  if (ext === "doc" || ext === "docx") return "word";
-  if (ext === "xls" || ext === "xlsx" || ext === "csv") return "spreadsheet";
-  if (ext === "ppt" || ext === "pptx") return "slide";
-  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "heic"].includes(ext)) return "image";
-  return "other";
-}
-
-function deriveSizeBucket(size: number) {
-  if (size < 1 * 1024 * 1024) return "small";
-  if (size < 10 * 1024 * 1024) return "medium";
-  return "large";
-}
 
 export const createDocument = mutation({
   args: {
@@ -136,6 +116,9 @@ export const deleteDocument = mutation({
     const document = await ctx.db.get(id);
     if (document === null) throw new Error("Document not found");
     if (document.ownerId !== ownerId) throw new Error("Not authorized");
+    // Cascade: remove the agentFiles listing row if this document was an
+    // agent-edited copy tracked there.
+    await removeAgentFileByKey(ctx, ownerId, document.storageKey);
     await ctx.db.delete(id);
   },
 });

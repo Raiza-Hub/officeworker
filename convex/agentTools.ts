@@ -285,7 +285,8 @@ export const readFileTool = createTool({
 export const editFileTool = createTool({
   description:
     "Apply cell edits to a spreadsheet (.xlsx/.csv) by A1 notation " +
-    '(e.g. {"cell":"C7","value":32}). Files are edited in place so the preview reflects the change. ' +
+    '(e.g. {"cell":"C7","value":32}). The result is saved as a NEW file — ' +
+    "supply a clear, descriptive outputName (keep the original extension); the original file is never modified. " +
     "Use prepare_upload_candidate separately when an upload is intended. Never invent values.",
   inputSchema: z.object({
     key: z.string().describe("R2 storage key of the file to edit"),
@@ -300,6 +301,12 @@ export const editFileTool = createTool({
       .optional()
       .describe("Browser Use session id when saving an upload candidate"),
     name: z.string().optional().describe("Filename hint"),
+    outputName: z
+      .string()
+      .optional()
+      .describe(
+        "Descriptive filename for the NEW edited file, keeping the original extension (e.g. budget_final.xlsx). Do not reuse the original name.",
+      ),
   }),
   execute: async (ctx, input): Promise<string> => {
     if (!ctx.userId) return "Not authenticated.";
@@ -309,6 +316,7 @@ export const editFileTool = createTool({
       sessionId: input.sessionId,
       threadId: ctx.threadId,
       name: input.name,
+      outputName: input.outputName,
       userId: ctx.userId as Id<"users">,
     });
   },

@@ -9,6 +9,7 @@ import type { Id } from "./_generated/dataModel";
 import { internalAction, type ActionCtx } from "./_generated/server";
 import type { FileOwner } from "./agentFilesDb";
 import { createR2Client, getR2Config } from "./r2";
+import { documentsKey } from "./fileKinds";
 import { spreadsheetToText } from "./chatActions";
 
 const MAX_READ_CHARS = 100_000;
@@ -116,6 +117,24 @@ export const readFileAction = internalAction({
   },
 });
 
+/**
+ * Builds the name for the agent-created edited copy. The agent supplies the
+ * name via outputName; when missing, fall back to "{base} (edited){ext}".
+ * The output always keeps the original file's extension.
+ */
+function buildEditedFileName(originalName: string, outputName?: string): string {
+  const dotIndex = originalName.lastIndexOf(".");
+  const ext = dotIndex > 0 ? originalName.slice(dotIndex) : "";
+  const baseName = dotIndex > 0 ? originalName.slice(0, dotIndex) : originalName;
+  const fallback = `${baseName || originalName} (edited)${ext}`;
+  const candidate = outputName?.trim().split(/[\\/]/).pop()?.trim();
+  if (!candidate) return fallback;
+  if (ext && !candidate.toLowerCase().endsWith(ext.toLowerCase())) {
+    return `${candidate}${ext}`;
+  }
+  return candidate;
+}
+
 export const editFileAction = internalAction({
   args: {
     key: v.string(),
@@ -126,6 +145,7 @@ export const editFileAction = internalAction({
       }),
     ),
     name: v.optional(v.string()),
+    outputName: v.optional(v.string()),
     userId: v.id("users"),
     sessionId: v.optional(v.string()),
     threadId: v.optional(v.string()),
@@ -199,19 +219,28 @@ export const editFileAction = internalAction({
       contentType = "text/csv";
     }
 
-    const ownerRef =
-      owner.kind === "browserFile"
-        ? ({ kind: "browserFile", fileId: owner.fileId } as const)
-        : owner.kind === "document"
-          ? ({ kind: "document", fileId: owner.fileId } as const)
-          : ({ kind: "fileUpload", fileId: owner.fileId } as const);
-    await r2Put(args.key, written, contentType);
-    await ctx.runMutation(internal.agentFilesDb.patchFileAfterEdit, {
-      owner: ownerRef,
-      size: written.length,
+    // Copy-on-edit: the original file is never modified. Write the edited
+    // bytes to a new documents/ key and register it as a user-owned document.
+    const editedName = buildEditedFileName(name, args.outputName);
+    const newKey = documentsKey(editedName);
+    await r2Put(newKey, written, contentType);
+    await ctx.runMutation(internal.agentFilesDb.registerAgentEditedCopy, {
+      userId: args.userId,
+      key: newKey,
+      name: editedName,
       mediaType: contentType,
+      size: written.length,
+      sourceKind:
+        owner.kind === "browserFile"
+          ? "browserFile"
+          : owner.kind === "document"
+            ? "document"
+            : "fileUpload",
+      originKey: args.key,
+      threadId: args.threadId,
+      sessionId: target.sessionId ?? undefined,
     });
-    return `Applied ${args.edits.length} cell edit(s) to ${name}. The previewed file was updated.`;
+    return `Applied ${args.edits.length} cell edit(s) from ${name}; saved as a new file ${editedName}. The original file was not modified.`;
   },
 });
 
