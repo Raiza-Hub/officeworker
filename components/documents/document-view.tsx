@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef } from "react";
-import { DocumentGrid } from "@/components/documents/document-grid";
+import { DocumentTable } from "@/components/documents/document-table";
 import { DocumentToolbar } from "@/components/documents/document-toolbar";
 import { useDocumentUrlState } from "@/components/documents/document-url-state";
 
@@ -29,7 +29,7 @@ export function DocumentView() {
 
   return (
     <section aria-label="Documents" className="min-h-0 flex-1 overflow-auto bg-agent-page-bg">
-      <div className="w-full px-2 pt-2 pb-10">
+      <div className="w-full px-4.5 pt-2 pb-10">
         <DocumentToolbar
           onSearchChange={handleSearchChange}
           filters={filters}
@@ -38,7 +38,7 @@ export function DocumentView() {
           }}
           searchValue={searchTerm}
         />
-        <DocumentGrid
+        <DocumentTable
           searchTerm={searchTerm}
           filters={filters}
           onClearSearch={() => void setParams({ q: "" })}

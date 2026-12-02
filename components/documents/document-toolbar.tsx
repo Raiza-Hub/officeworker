@@ -13,7 +13,7 @@ type DocumentToolbarProps = {
 
 export function DocumentToolbar({ onSearchChange, filters, onFiltersChange, searchValue }: DocumentToolbarProps) {
   return (
-    <div className="flex h-8.5 w-full shrink-0 items-center justify-end gap-1.5">
+    <div className="flex h-8.5 w-full shrink-0 items-center justify-end gap-2">
       <ExpandingSearchDock
         onQueryChange={onSearchChange}
         placeholder="Filter by name…"
