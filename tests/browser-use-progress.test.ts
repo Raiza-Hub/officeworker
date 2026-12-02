@@ -3,7 +3,6 @@ import {
   isDeniedPart,
   isIncompletePart,
   isRunningPart,
-  toolDetailText,
   toolProgressText,
 } from "../components/agent/parts";
 import { toolLabel } from "../components/agent/activity-row-utils";
@@ -43,15 +42,6 @@ describe("tool state helpers", () => {
     expect(
       isDeniedPart({ state: "approval-responded", approval: { approved: true } }),
     ).toBe(false);
-  });
-
-  test("formats tool detail", () => {
-    expect(toolDetailText({ errorText: "File not found." })).toBe(
-      "File not found.",
-    );
-    expect(toolDetailText({ output: '{"ok":true}' })).toBe(
-      '{\n  "ok": true\n}',
-    );
   });
 
   test("uses failed labels for failed tools", () => {

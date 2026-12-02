@@ -7,6 +7,7 @@ import { ChatHistoryList } from "@/components/chat-history/chat-history-list";
 
 export function ChatHistorySection() {
   const [isExpanded, setIsExpanded] = useState(true);
+  const [hasScrolled, setHasScrolled] = useState(false);
   const reduceMotion = useReducedMotion();
 
   return (
@@ -14,8 +15,11 @@ export function ChatHistorySection() {
       <button
         type="button"
         aria-expanded={isExpanded}
-        onClick={() => setIsExpanded((v) => !v)}
-        className="flex h-7 w-full shrink-0 items-center gap-1 rounded-lg px-[5px] text-left text-xs leading-3.5 font-medium text-[#62656d] transition-colors duration-100 ease-out hover:bg-secondary hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-ring/40 motion-reduce:transition-none"
+        onClick={() => {
+          setIsExpanded((v) => !v);
+          setHasScrolled(false);
+        }}
+        className="flex h-7 w-full shrink-0 items-center gap-1 rounded-lg px-[5px] text-left text-xs leading-3.5 font-medium text-[#62656d] transition-colors duration-100 ease-out hover:bg-sidebar-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-ring/40 motion-reduce:transition-none"
       >
         <span className="flex-1">Chat history</span>
         <ChevronDown
@@ -54,17 +58,24 @@ export function ChatHistorySection() {
               }
               className="absolute inset-0"
             >
-              <div className="h-full min-h-0 overflow-y-auto overscroll-none pt-[3px] pb-1">
+              <div
+                className="h-full min-h-0 overflow-y-auto overscroll-none pt-[3px] pb-1"
+                onScroll={(event) => {
+                  setHasScrolled(event.currentTarget.scrollTop > 0);
+                }}
+              >
                 <ChatHistoryList />
               </div>
-              <div
-                aria-hidden
-                className="pointer-events-none absolute inset-x-0 top-0 z-10 h-5"
-                style={{
-                  background:
-                    "linear-gradient(to bottom, var(--color-sidebar-bg), rgba(245, 245, 246, 0))",
-                }}
-              />
+              {hasScrolled && (
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute inset-x-0 top-0 z-10 h-5"
+                  style={{
+                    background:
+                      "linear-gradient(to bottom, var(--color-sidebar-bg), rgba(245, 245, 246, 0))",
+                  }}
+                />
+              )}
               <div
                 aria-hidden
                 className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-5"

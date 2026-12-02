@@ -1,30 +1,11 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { LoaderCircle, X } from "lucide-react";
-import { FileThumbnail } from "@/components/extend/file-thumbnail";
 import { SquishProgressBar } from "@/components/ui/squish-progress-bar";
 import type { AttachmentThumbnailData } from "@/hooks/use-attachment-preview-source";
 import { isPreviewSupported } from "@/lib/file-types";
 import { showPreviewUnsupportedToast } from "@/lib/preview-errors";
-
-const AttachmentThumbnailPreview = dynamic(
-  () =>
-    import("@/components/agent/attachment-thumbnail-preview").then(
-      (module) => module.AttachmentThumbnailPreview,
-    ),
-  {
-    ssr: false,
-    loading: () => (
-      <FileThumbnail
-        file={{ name: "Loading preview", type: "application/octet-stream" }}
-        previewAspectRatio={1}
-        isLoading
-        className="w-full rounded-md border-0 bg-transparent shadow-none"
-      />
-    ),
-  },
-);
+import { AttachmentThumbnailPreview } from "@/components/agent/attachment-thumbnail-preview";
 
 type Progress = number | "indeterminate" | null;
 

@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { ChevronDown, Wrench, type LucideIcon } from "lucide-react";
+import { Wrench, type LucideIcon } from "lucide-react";
 import { ShimmerText } from "@/components/agent/shimmer";
 import {
   activityRowState,
@@ -11,12 +10,10 @@ function ActivityRowLine({
   toolName,
   Icon,
   state,
-  detailOpen,
 }: {
   toolName: string;
   Icon: LucideIcon;
   state: ActivityRowState;
-  detailOpen: boolean;
 }) {
   const label =
     state.running && !state.waiting ? (
@@ -26,10 +23,7 @@ function ActivityRowLine({
     );
 
   return (
-    <div
-      className="flex items-center gap-2 text-[13px] leading-5"
-      title={state.title}
-    >
+    <div className="flex items-center gap-2 text-[13px] leading-5">
       <Icon
         aria-hidden="true"
         className="size-4 shrink-0 text-muted-foreground"
@@ -45,48 +39,6 @@ function ActivityRowLine({
       >
         {label}
       </span>
-      {state.detail ? (
-        <ChevronDown
-          aria-hidden="true"
-          className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${detailOpen ? "rotate-180" : ""}`}
-          strokeWidth={2}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-function ActivityRowDetails({
-  toolName,
-  Icon,
-  state,
-}: {
-  toolName: string;
-  Icon: LucideIcon;
-  state: ActivityRowState;
-}) {
-  const [detailOpen, setDetailOpen] = useState(false);
-
-  return (
-    <div>
-      <button
-        type="button"
-        aria-expanded={detailOpen}
-        onClick={() => setDetailOpen((value) => !value)}
-        className="w-full text-left"
-      >
-        <ActivityRowLine
-          toolName={toolName}
-          Icon={Icon}
-          state={state}
-          detailOpen={detailOpen}
-        />
-      </button>
-      {detailOpen ? (
-        <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap rounded border border-border bg-muted/30 p-2 font-mono text-[11px] leading-4 text-text-secondary">
-          {state.detail}
-        </pre>
-      ) : null}
     </div>
   );
 }
@@ -103,16 +55,11 @@ export function ActivityRow({
   const state = activityRowState(part, toolName, streaming);
   const Icon = TOOL_ICONS[toolName] ?? Wrench;
 
-  if (!state.detail) {
-    return (
-      <ActivityRowLine
-        toolName={toolName}
-        Icon={Icon}
-        state={state}
-        detailOpen={false}
-      />
-    );
-  }
-
-  return <ActivityRowDetails toolName={toolName} Icon={Icon} state={state} />;
+  return (
+    <ActivityRowLine
+      toolName={toolName}
+      Icon={Icon}
+      state={state}
+    />
+  );
 }

@@ -59,7 +59,7 @@ export function DocumentEmptyState({
     return (
       <EmptyStateShell
         icon={<SlidersHorizontal aria-hidden="true" className="size-5" strokeWidth={1.75} />}
-        title="No documents match your filters"
+        title="No files match your filters"
         description="Try adjusting or clearing your filters."
         action={
           onClearFilters ? <EmptyStateButton label="Clear filters" onClick={onClearFilters} /> : undefined
@@ -71,8 +71,8 @@ export function DocumentEmptyState({
   return (
     <EmptyStateShell
       icon={<FileText aria-hidden="true" className="size-5" strokeWidth={1.75} />}
-      title="No documents yet"
-      description="Documents you add through the agent will appear here."
+      title="No agent files yet"
+      description="Files the agent edits and browser run outputs will appear here."
     />
   );
 }

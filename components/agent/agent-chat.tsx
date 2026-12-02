@@ -1,6 +1,5 @@
 "use client";
 
-import { File } from "lucide-react";
 import { useCallback, useMemo, useRef } from "react";
 import { AgentChatConversation } from "@/components/agent/agent-chat-conversation";
 import { AgentChatEmptyState } from "@/components/agent/agent-chat-empty-state";
@@ -187,15 +186,6 @@ export function AgentChat({ threadId: threadIdProp }: { threadId?: string }) {
                   !core.isNewChat && preloadedTitle === undefined
                 }
                 showDropdown={false}
-                actions={
-                  <button
-                    type="button"
-                    className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] leading-4 font-medium text-[#5c5f67] transition-colors hover:bg-surface-hover-soft hover:text-ink-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-ring/40 disabled:pointer-events-none disabled:opacity-60"
-                  >
-                    <File aria-hidden="true" className="size-3.5" strokeWidth={2} />
-                    Files
-                  </button>
-                }
               />
               {hasConversation ? (
                 <AgentChatConversation

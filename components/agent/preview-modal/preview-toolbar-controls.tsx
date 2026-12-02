@@ -9,7 +9,7 @@ import {
   Link2,
   LoaderCircle,
   Maximize,
-  Pencil,
+  PencilLine,
   Presentation,
   Printer,
   X,
@@ -308,7 +308,7 @@ export function EditToggleButton({
       {editToggle.editable ? (
         <Eye className="size-3.5" />
       ) : (
-        <Pencil className="size-3.5" />
+        <PencilLine className="size-3.5" />
       )}
     </button>
   ) : null;

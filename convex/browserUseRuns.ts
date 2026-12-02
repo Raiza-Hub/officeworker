@@ -13,6 +13,8 @@ import {
   isBlockedUploadCandidateStatus,
   isEditableFileName,
 } from "../lib/file-edit";
+import { upsertAgentFile } from "./agentFilesDb";
+import { deriveKind, deriveSizeBucket } from "./fileKinds";
 
 const runPatchValidator = v.object({
   providerSessionId: v.optional(v.string()),
@@ -484,6 +486,7 @@ export const appendFiles = internalMutation({
         .query("browserUseFiles")
         .withIndex("by_key", (q) => q.eq("key", file.key))
         .unique();
+      let fileId: Id<"browserUseFiles">;
       if (existing) {
         if (existing.userId !== args.userId) {
           throw new Error("Access denied: file key belongs to another user.");
@@ -498,24 +501,42 @@ export const appendFiles = internalMutation({
           ...(promptMessageId ? { promptMessageId } : {}),
           updatedAt: at,
         });
-        continue;
+        fileId = existing._id;
+      } else {
+        fileId = await ctx.db.insert("browserUseFiles", {
+          userId: args.userId,
+          threadId: args.threadId,
+          sessionId: args.sessionId,
+          runId: args.runId,
+          key: file.key,
+          name: file.name,
+          size: file.size,
+          sourcePath: file.sourcePath,
+          mediaType: file.mediaType,
+          kind: args.kind,
+          status: args.status,
+          ...(promptMessageId ? { promptMessageId } : {}),
+          createdAt: at,
+          updatedAt: at,
+        });
       }
-      await ctx.db.insert("browserUseFiles", {
-        userId: args.userId,
-        threadId: args.threadId,
-        sessionId: args.sessionId,
-        runId: args.runId,
-        key: file.key,
-        name: file.name,
-        size: file.size,
-        sourcePath: file.sourcePath,
-        mediaType: file.mediaType,
-        kind: args.kind,
-        status: args.status,
-        ...(promptMessageId ? { promptMessageId } : {}),
-        createdAt: at,
-        updatedAt: at,
-      });
+      // Output artifacts appear on the Documents page via the agentFiles
+      // materialized list. Same transaction as the browserUseFiles row.
+      if (args.kind === "output") {
+        await upsertAgentFile(ctx, {
+          userId: args.userId,
+          activity: "browser_output",
+          sourceKind: "browserFile",
+          key: file.key,
+          name: file.name,
+          mediaType: file.mediaType,
+          size: file.size,
+          browserFileId: fileId,
+          sessionId: args.sessionId,
+          threadId: args.threadId,
+          lastActivityAt: at,
+        });
+      }
     }
   },
 });
@@ -843,6 +864,23 @@ export const markEditableFileEditedByKey = mutation({
         mediaType: args.mediaType,
       });
       patched = true;
+    }
+
+    // Keep the agentFiles listing row (if any) accurate for manual in-place
+    // edits, since it stores a size/mediaType snapshot.
+    const agentFile = await ctx.db
+      .query("agentFiles")
+      .withIndex("by_user_key", (q) =>
+        q.eq("userId", userId).eq("key", args.storageKey),
+      )
+      .unique();
+    if (agentFile) {
+      await ctx.db.patch(agentFile._id, {
+        size: args.size,
+        mediaType: args.mediaType,
+        kind: deriveKind(args.mediaType, agentFile.name),
+        sizeBucket: deriveSizeBucket(args.size),
+      });
     }
 
     return patched;

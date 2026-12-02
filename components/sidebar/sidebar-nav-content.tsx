@@ -96,7 +96,7 @@ export function SidebarNavContent() {
           type="button"
           aria-label="Open workspace menu"
           aria-busy={isLoading}
-          className={`flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[10px] px-[5px] pr-[9px] text-left text-sidebar-text transition-colors duration-100 ease-out hover:bg-secondary ${focusRingClassName} motion-reduce:transition-none`}
+          className={`flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[10px] px-[5px] pr-[9px] text-left text-sidebar-text transition-colors duration-100 ease-out ${focusRingClassName} motion-reduce:transition-none`}
         >
           {isLoading ? (
             <>
@@ -167,7 +167,7 @@ export function SidebarNavContent() {
           type="button"
           aria-expanded={settingsExpanded}
           onClick={() => setSettingsExpanded((v) => !v)}
-          className={`flex h-7 w-full items-center gap-1 rounded-lg px-[5px] text-left text-xs leading-3.5 font-medium text-[#62656d] transition-colors duration-100 ease-out hover:bg-secondary hover:text-sidebar-foreground ${focusRingClassName} motion-reduce:transition-none`}
+          className={`flex h-7 w-full items-center gap-1 rounded-lg px-[5px] text-left text-xs leading-3.5 font-medium text-[#62656d] transition-colors duration-100 ease-out hover:bg-sidebar-hover hover:text-sidebar-foreground ${focusRingClassName} motion-reduce:transition-none`}
         >
           <span className="flex-1">Settings</span>
           <ChevronDown

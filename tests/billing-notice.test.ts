@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { AlertCircle, Pencil } from "lucide-react";
+import { AlertCircle, PencilLine } from "lucide-react";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -133,7 +133,7 @@ describe("BillingNotice", () => {
     const tree = BillingNotice({
       notice: { code: "EDITING", message: "Editing message" },
     });
-    expect(findElement(tree, (element) => element.type === Pencil) !== null).toBe(
+    expect(findElement(tree, (element) => element.type === PencilLine) !== null).toBe(
       true,
     );
     expect(findElement(tree, (element) => element.type === AlertCircle) === null).toBe(

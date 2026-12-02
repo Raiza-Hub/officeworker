@@ -103,6 +103,8 @@ function UserPromptText({ text }: { text: string }) {
   const measureRef = useRef<HTMLParagraphElement>(null);
   const textId = useId();
 
+  const showToggle = isOverflowing || isExpanded;
+
   useEffect(() => {
     const element = measureRef.current;
     if (!element) return;
@@ -112,59 +114,56 @@ function UserPromptText({ text }: { text: string }) {
     const observer = new ResizeObserver(update);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [text]);
+  }, [text, showToggle]);
 
-  const showToggle = isOverflowing || isExpanded;
+  const content = (
+    <div className="relative">
+      <p
+        ref={measureRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 m-0 line-clamp-3 max-h-[4.125rem] overflow-hidden whitespace-pre-wrap break-words opacity-0"
+      >
+        {text}
+      </p>
+      <p
+        id={textId}
+        className={`m-0 whitespace-pre-wrap break-words ${
+          showToggle && !isExpanded ? "line-clamp-3 pr-6" : showToggle ? "pr-6" : ""
+        }`}
+      >
+        {text}
+      </p>
+      {showToggle ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute right-0 bottom-0 inline-flex size-5 items-center justify-center rounded-md text-text-tertiary"
+        >
+          <ChevronDown
+            className={`size-3.5 ${isExpanded ? "rotate-180" : ""}`}
+            strokeWidth={2}
+          />
+        </span>
+      ) : null}
+    </div>
+  );
+
+  if (showToggle) {
+    return (
+      <button
+        type="button"
+        aria-expanded={isExpanded}
+        aria-controls={textId}
+        onClick={() => setIsExpanded((expanded) => !expanded)}
+        className="w-fit max-w-full cursor-pointer select-text rounded-xl bg-user-prompt-bg px-3.5 py-2.5 text-left text-sm leading-5.5 text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      >
+        {content}
+      </button>
+    );
+  }
 
   return (
-    <div className="w-[min(78%,36rem)] rounded-xl bg-user-prompt-bg px-3.5 py-2.5 text-sm leading-5.5 text-ink">
-      <div className="relative">
-        <p
-          ref={measureRef}
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 m-0 line-clamp-3 whitespace-pre-wrap break-words opacity-0"
-        >
-          {text}
-        </p>
-        <div
-          id={textId}
-          className={`grid transition-[grid-template-rows] motion-reduce:transition-none ${
-            isExpanded
-              ? "grid-rows-[1fr] duration-300 ease-out"
-              : "grid-rows-[4.125rem] duration-200 ease-in"
-          }`}
-        >
-          <div className="min-h-0 overflow-hidden">
-            <p
-              className={`m-0 whitespace-pre-wrap break-words ${
-                showToggle ? "pr-6" : ""
-              }`}
-            >
-              {text}
-            </p>
-          </div>
-        </div>
-        {showToggle ? (
-          <button
-            type="button"
-            aria-label={isExpanded ? "Collapse prompt" : "Expand prompt"}
-            aria-expanded={isExpanded}
-            aria-controls={textId}
-            onClick={() => setIsExpanded((expanded) => !expanded)}
-            className="absolute right-0 bottom-0 inline-flex size-5 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-          >
-            <ChevronDown
-              aria-hidden="true"
-              className={`size-3.5 transition-transform motion-reduce:transition-none ${
-                isExpanded
-                  ? "rotate-180 duration-300 ease-out"
-                  : "duration-200 ease-in"
-              }`}
-              strokeWidth={2}
-            />
-          </button>
-        ) : null}
-      </div>
+    <div className="w-fit max-w-full rounded-xl bg-user-prompt-bg px-3.5 py-2.5 text-sm leading-5.5 text-ink">
+      {content}
     </div>
   );
 }
@@ -181,7 +180,7 @@ export function UserPromptBubble({
   const hasText = text.trim().length > 0;
   if (!hasText && attachments.length === 0) return null;
   return (
-    <div className="flex w-[min(78%,36rem)] flex-col items-end gap-2">
+    <div className="flex max-w-[min(78%,36rem)] flex-col items-end gap-2">
       <UserAttachments attachments={attachments} onPreview={onPreview} />
       {hasText ? <UserPromptText key={text} text={text} /> : null}
     </div>

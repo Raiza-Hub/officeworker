@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 
 import { PreviewModal } from "@/components/agent/preview-modal";
+import { DocumentFileIcon } from "@/components/documents/document-file-icon";
 import {
   canEditPreviewRow,
   fileAwaitingApprovalLabel,
@@ -119,7 +120,7 @@ export function ChatThreadFilesView({
           )}
           <ChevronDown
             aria-hidden="true"
-            className={`ml-auto size-3.5 shrink-0 transition-transform duration-200 ease-in-out ${
+            className={`ml-auto size-3.5 shrink-0 text-text-tertiary ${
               isExpanded ? "rotate-180" : ""
             }`}
             strokeWidth={2}
@@ -127,15 +128,8 @@ export function ChatThreadFilesView({
         </button>
       </div>
 
-      <div
-        id={rowsId}
-        aria-hidden={!isExpanded}
-        inert={!isExpanded}
-        className={`grid transition-[grid-template-rows,opacity] duration-200 ease-in-out ${
-          isExpanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
-        }`}
-      >
-        <div className="min-h-0 overflow-hidden">
+      {isExpanded && (
+        <div id={rowsId}>
           <div className="flex flex-col divide-y divide-border-soft">
             {rows.map((row) => {
               const canPreview = Boolean(row.storageKey);
@@ -177,10 +171,9 @@ export function ChatThreadFilesView({
                 >
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <div className="flex min-w-0 items-center gap-1.5 text-[13px] leading-[15.5px] font-medium tracking-normal text-sidebar-muted transition-colors group-hover:text-sidebar-foreground">
-                      <FileText
-                        aria-hidden="true"
+                      <DocumentFileIcon
+                        filename={row.name}
                         className="size-3.5 shrink-0"
-                        strokeWidth={2.25}
                       />
                       <span
                         className="min-w-0 flex-1 overflow-hidden whitespace-nowrap"
@@ -293,7 +286,7 @@ export function ChatThreadFilesView({
             })}
           </div>
         </div>
-      </div>
+      )}
 
       <PreviewModal
         storageKey={previewRow?.storageKey ?? null}

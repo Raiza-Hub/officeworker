@@ -25,6 +25,7 @@ import type * as credits from "../credits.js";
 import type * as crons from "../crons.js";
 import type * as documents from "../documents.js";
 import type * as encryption from "../encryption.js";
+import type * as fileKinds from "../fileKinds.js";
 import type * as fileUploads from "../fileUploads.js";
 import type * as fx from "../fx.js";
 import type * as http from "../http.js";
@@ -61,6 +62,7 @@ declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   documents: typeof documents;
   encryption: typeof encryption;
+  fileKinds: typeof fileKinds;
   fileUploads: typeof fileUploads;
   fx: typeof fx;
   http: typeof http;

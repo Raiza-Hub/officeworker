@@ -16,9 +16,9 @@ export function AgentChatHeader({
   titleLoading = false,
 }: AgentChatHeaderProps) {
   const titleContent = titleLoading ? (
-    <span className="h-3.5 w-24 animate-pulse rounded bg-secondary" />
+    <span className="h-3.5 w-24 animate-pulse rounded bg-border-muted" />
   ) : (
-    <span className="truncate">{title}</span>
+    <span className="truncate leading-5">{title}</span>
   );
 
   return (
@@ -29,13 +29,13 @@ export function AgentChatHeader({
           <button
             type="button"
             aria-label={`${title} options`}
-            className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-left text-[13px] leading-none font-medium text-ink-soft transition-colors hover:bg-app-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/35"
+            className="inline-flex h-7 min-w-0 items-center gap-1 rounded-full px-2.5 text-left text-[13px] leading-5 font-medium text-ink-soft transition-colors hover:bg-app-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/35"
           >
             {titleContent}
             <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-text-tertiary" strokeWidth={2} />
           </button>
         ) : (
-          <span className="inline-flex h-7 min-w-0 items-center px-2.5 text-[13px] leading-none font-medium text-ink-soft">
+          <span className="inline-flex h-7 min-w-0 items-center px-2.5 text-[13px] leading-5 font-medium text-ink-soft">
             {titleContent}
           </span>
         )}

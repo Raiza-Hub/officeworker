@@ -2,7 +2,7 @@ import {
   FileSearch,
   FileText,
   Globe,
-  Pencil,
+  PencilLine,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -11,14 +11,13 @@ import {
   isRunningPart,
   isWaitingForApprovalPart,
   partState,
-  toolDetailText,
   toolProgressText,
 } from "@/components/agent/parts";
 
 export const TOOL_ICONS: Record<string, LucideIcon> = {
   browser_use: Globe,
   read_file: FileSearch,
-  edit_file: Pencil,
+  edit_file: PencilLine,
   prepare_upload_candidate: FileText,
 };
 
@@ -116,10 +115,8 @@ export function toolRowLabel(
 }
 
 export type ActivityRowState = ToolRowState & {
-  detail: string;
   labelText: string;
   attention: boolean;
-  title: string | undefined;
 };
 
 export function activityRowState(
@@ -134,8 +131,6 @@ export function activityRowState(
   const incomplete = isIncompletePart(part, streaming);
   const labels = toolLabel(toolName, part.input);
   const progressText = running ? toolProgressText(part.output) : "";
-  const possibleDetail = toolDetailText(part);
-  const detail = running || waiting || incomplete ? "" : possibleDetail;
 
   return {
     running,
@@ -144,7 +139,6 @@ export function activityRowState(
     denied,
     incomplete,
     progressText,
-    detail,
     labelText: toolRowLabel(labels, {
       running,
       waiting,
@@ -154,6 +148,5 @@ export function activityRowState(
       progressText,
     }),
     attention: errored || denied || incomplete,
-    title: errored && detail ? detail : undefined,
   };
 }

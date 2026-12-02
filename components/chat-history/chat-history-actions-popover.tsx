@@ -1,6 +1,6 @@
 "use client";
 
-import { MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { MoreHorizontal, PencilLine, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
@@ -60,7 +60,7 @@ export function ChatHistoryActionsPopover({
           }}
         >
           <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-1.5 left-1.5 -z-10 rounded-lg bg-transparent transition-colors group-hover/action:bg-[lch(94.6%_0_282)]" />
-          <Pencil aria-hidden="true" className="size-3.5 shrink-0 text-[lch(20_1_282)]" strokeWidth={2.25} />
+          <PencilLine aria-hidden="true" className="size-3.5 shrink-0 text-[lch(20_1_282)]" strokeWidth={2.25} />
           <span>Rename</span>
         </button>
         <button

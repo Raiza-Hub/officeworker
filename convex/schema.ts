@@ -278,6 +278,40 @@ export default defineSchema({
     .index("by_owner_key", ["ownerId", "storageKey"])
     .index("by_key", ["storageKey"]),
 
+  // Materialized list of files the agent worked on, rendered on the
+  // Documents page. One row per listed file (latest state only):
+  //  - activity "agent_edit": a new file created by the agent's edit_file
+  //    tool (the original is never modified). sourceKind records the origin
+  //    of the edit: "document", "browserFile", or "fileUpload" (chat upload).
+  //  - activity "browser_output": a Browser Use run output artifact.
+  agentFiles: defineTable({
+    userId: v.id("users"),
+    activity: v.union(v.literal("agent_edit"), v.literal("browser_output")),
+    sourceKind: v.union(
+      v.literal("document"),
+      v.literal("browserFile"),
+      v.literal("fileUpload"),
+    ),
+    key: v.string(),
+    name: v.string(),
+    mediaType: v.optional(v.string()),
+    size: v.optional(v.number()),
+    kind: v.optional(v.string()),
+    sizeBucket: v.optional(v.string()),
+    documentId: v.optional(v.id("documents")),
+    browserFileId: v.optional(v.id("browserUseFiles")),
+    originKey: v.optional(v.string()),
+    threadId: v.optional(v.string()),
+    sessionId: v.optional(v.id("browserUseSessions")),
+    lastActivityAt: v.number(),
+  })
+    .index("by_user_activity", ["userId", "lastActivityAt"])
+    .index("by_user_key", ["userId", "key"])
+    .searchIndex("search_name", {
+      searchField: "name",
+      filterFields: ["userId", "sourceKind", "kind", "sizeBucket"],
+    }),
+
   // Teacher portal connection (generic, any portal URL/account).
   // `ciphertext` = encrypted portal password (AES-256-GCM), key in ENCRYPTION_KEY.
   // Browser automation login reuse is handled via Browser Use Cloud Profile
@@ -361,7 +395,9 @@ export default defineSchema({
   browserUseFiles: defineTable({
     userId: v.id("users"),
     threadId: v.optional(v.string()),
-    sessionId: v.id("browserUseSessions"),
+    // Optional: agent-edited copies (edit_file) can be created outside any
+    // Browser Use session.
+    sessionId: v.optional(v.id("browserUseSessions")),
     runId: v.optional(v.id("browserUseRuns")),
     promptMessageId: v.optional(v.string()),
     key: v.string(),

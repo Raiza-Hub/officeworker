@@ -97,29 +97,3 @@ export function toolProgressText(output: unknown): string {
   return text;
 }
 
-export function toolDetailText(part: { [key: string]: unknown }): string {
-  if (typeof part.errorText === "string" && part.errorText.trim()) {
-    return part.errorText.trim();
-  }
-
-  const output = part.output;
-  if (typeof output === "string") {
-    const text = output.trim();
-    if (!text) return "";
-    try {
-      const parsed: unknown = JSON.parse(text);
-      if (typeof parsed === "object" && parsed !== null) {
-        return JSON.stringify(parsed, null, 2);
-      }
-    } catch {
-      return text;
-    }
-    return text;
-  }
-
-  if (typeof output === "object" && output !== null) {
-    return JSON.stringify(output, null, 2);
-  }
-
-  return "";
-}

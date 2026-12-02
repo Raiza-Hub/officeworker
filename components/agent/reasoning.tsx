@@ -67,14 +67,14 @@ export function Reasoning({
     (hasReasoningText || hasNarration || toolParts.length > 0) && !streaming;
 
   return (
-    <div className="w-full">
+    <div className="w-full min-w-0">
       {showDisclosure ? (
         <>
           <button
             type="button"
             aria-expanded={open}
             onClick={() => setOpen((value) => !value)}
-            className="inline-flex items-center gap-1 text-left text-xs leading-none text-muted-foreground transition-colors hover:text-ink"
+            className="inline-flex items-center gap-1 text-left text-xs leading-none text-text-dim transition-colors hover:text-ink"
           >
             <span>{label}</span>
             <ChevronRight
@@ -92,8 +92,8 @@ export function Reasoning({
           )}
         </>
       ) : (
-        <div className="flex flex-col items-start gap-2">
-          <div className="inline-flex items-center gap-1.5 text-xs leading-none text-muted-foreground">
+        <div className="flex min-w-0 flex-col items-start gap-2">
+          <div className="inline-flex items-center gap-1.5 text-xs leading-none text-text-dim">
             {streaming && (
               <Loader
                 aria-hidden="true"

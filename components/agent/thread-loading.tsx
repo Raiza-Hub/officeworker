@@ -7,7 +7,7 @@ export function ThreadLoading() {
     <div className="flex min-h-0 flex-1 flex-col justify-start px-6 pt-6">
       <p
         role="status"
-        className="mx-auto mt-0 mb-0 flex w-full max-w-178 items-center justify-start gap-1.5 text-left text-[13px] text-muted-foreground"
+        className="mx-auto mt-0 mb-0 flex w-full max-w-178 items-center justify-start gap-1.5 text-left text-[13px] text-text-dim"
       >
         <Loader
           aria-hidden="true"
