@@ -1,5 +1,4 @@
 import { readResponseError } from "@/lib/api-client";
-import { BLOCKED_MEDIA_MESSAGE, isBlockedMediaFile } from "@/lib/blocked-media";
 
 export const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;
 export const MAX_PDF_ATTACHMENT_BYTES = 50 * 1024 * 1024;
@@ -204,9 +203,6 @@ export async function uploadChatAttachment(
 ): Promise<ChatAttachment> {
   if (file.size > attachmentBytesLimit(file)) {
     throw new Error(`"${file.name}" is too large`);
-  }
-  if (isBlockedMediaFile(file)) {
-    throw new Error(BLOCKED_MEDIA_MESSAGE);
   }
   const contentType = file.type || "application/octet-stream";
   const presign = await presignDocumentUpload(

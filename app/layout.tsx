@@ -3,6 +3,7 @@ import { Inter, Geist_Mono } from "next/font/google";
 import { connection } from "next/server";
 import { Suspense, type ReactNode } from "react";
 import { ConvexAuthNextjsServerProvider } from "@convex-dev/auth/nextjs/server";
+import { NuqsAdapter } from "nuqs/adapters/next/app";
 import { ConvexClientProvider } from "./ConvexClientProvider";
 import { Navbar } from "@/components/navbar";
 import { Toaster } from "sonner";
@@ -30,7 +31,9 @@ async function ConvexAuthServerBoundary({ children }: { children: ReactNode }) {
 
   return (
     <ConvexAuthNextjsServerProvider>
-      <ConvexClientProvider>{children}</ConvexClientProvider>
+      <NuqsAdapter>
+        <ConvexClientProvider>{children}</ConvexClientProvider>
+      </NuqsAdapter>
     </ConvexAuthNextjsServerProvider>
   );
 }

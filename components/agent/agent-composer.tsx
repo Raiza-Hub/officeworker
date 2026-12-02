@@ -20,7 +20,6 @@ import {
   uploadChatAttachment,
   type ChatAttachment,
 } from "@/lib/attachments";
-import { BLOCKED_MEDIA_MESSAGE, isBlockedMediaFile } from "@/lib/blocked-media";
 import { AttachmentThumbnail } from "@/components/agent/attachment-thumbnail";
 import { PreviewModal } from "@/components/agent/preview-modal";
 
@@ -59,10 +58,6 @@ type AgentComposerProps = {
 
 function collectAcceptedFiles(files: File[], knownFingerprints: Set<string>) {
   return files.filter((file) => {
-    if (isBlockedMediaFile(file)) {
-      toast.error(`"${file.name}" — ${BLOCKED_MEDIA_MESSAGE}`);
-      return false;
-    }
     if (file.size > attachmentBytesLimit(file)) {
       toast.error(`"${file.name}" is too large`);
       return false;

@@ -1,4 +1,4 @@
-export type DocumentKind = "all" | "pdf" | "word" | "sheet" | "slide" | "image" | "other";
+export type DocumentKind = "all" | "pdf" | "word" | "spreadsheet" | "slide" | "image" | "other";
 export type DocumentSizeBucket = "all" | "small" | "medium" | "large";
 export type DocumentDateRange = "all" | "today" | "week" | "month";
 
@@ -7,14 +7,12 @@ export type DocumentFilters = {
   size: DocumentSizeBucket;
   date: DocumentDateRange;
   createdAfter?: number;
-  showUploading: boolean;
 };
 
 export const defaultDocumentFilters: DocumentFilters = {
   kind: "all",
   size: "all",
   date: "all",
-  showUploading: true,
 };
 
 export function activeDocumentFilterCount(filters: DocumentFilters) {
@@ -22,7 +20,6 @@ export function activeDocumentFilterCount(filters: DocumentFilters) {
   if (filters.kind !== "all") count++;
   if (filters.size !== "all") count++;
   if (filters.date !== "all") count++;
-  if (!filters.showUploading) count++;
   return count;
 }
 
@@ -43,7 +40,6 @@ export function documentFiltersToQueryArgs(filters: DocumentFilters) {
   return {
     kind: filters.kind === "all" ? undefined : filters.kind,
     sizeBucket: filters.size === "all" ? undefined : filters.size,
-    status: filters.showUploading ? undefined : "Success",
     createdAfter: filters.createdAfter,
   };
 }

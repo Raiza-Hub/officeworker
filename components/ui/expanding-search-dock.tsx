@@ -12,16 +12,24 @@ type ExpandingSearchDockProps = {
   onSearch?: (query: string) => void;
   onQueryChange?: (value: string) => void;
   placeholder?: string;
+  value?: string;
 };
 
 export function ExpandingSearchDock({
   onSearch,
   onQueryChange,
   placeholder = "Search...",
+  value,
 }: ExpandingSearchDockProps) {
   const [isExpanded, setIsExpanded] = useState(false);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(value ?? "");
+  const [syncedValue, setSyncedValue] = useState<string | undefined>(value);
   const reduceMotion = useReducedMotion();
+
+  if (value !== undefined && value !== syncedValue) {
+    setSyncedValue(value);
+    setQuery(value);
+  }
 
   const springTransition: SearchDockTransition = reduceMotion
     ? { duration: 0 }
