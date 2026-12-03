@@ -1,10 +1,12 @@
 "use client";
 
-import { MoreHorizontal } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useConvexAuth, useMutation } from "convex/react";
+import { usePaginatedQuery } from "convex-helpers/react/cache/hooks";
+import { toast } from "sonner";
 import { showPreviewUnsupportedToast } from "@/lib/preview-errors";
-import { useStableAgentFileSearch, DOCUMENTS_PAGE_SIZE } from "@/hooks/use-stable-paginated-query";
-import { DocumentEmptyState, DocumentSearchEmptyState } from "@/components/documents/document-empty-state";
+import { ChatHistoryActionsPopover } from "@/components/chat-history/chat-history-actions-popover";
+import { DocumentEmptyState } from "@/components/documents/document-empty-state";
 import { DocumentTableHeader } from "@/components/documents/document-table-header";
 import { DocumentFileIcon } from "@/components/documents/document-file-icon";
 import {
@@ -13,14 +15,11 @@ import {
 } from "@/components/documents/document-row-skeleton";
 import { PreviewModal } from "@/components/agent/preview-modal";
 import { isPreviewSupported } from "@/lib/file-types";
-import {
-  activeDocumentFilterCount,
-  defaultDocumentFilters,
-  type DocumentFilters,
-} from "@/components/documents/document-filters";
+import { api } from "@/convex/_generated/api";
 import type { Doc } from "@/convex/_generated/dataModel";
 
 const SIZE_UNITS = ["B", "KB", "MB", "GB", "TB"];
+const DOCUMENTS_PAGE_SIZE = 50;
 const dateFormatter = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
   month: "short",
@@ -54,7 +53,7 @@ function SourceBadge({ sourceKind }: { sourceKind: Doc<"agentFiles">["sourceKind
   const isBrowser = sourceKind === "browserFile";
   return (
     <span
-      className={`inline-flex w-fit items-center rounded-full px-2 py-0.5 text-[11px] font-medium leading-4 ${
+      className={`inline-flex w-fit items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium leading-4 ${
         isBrowser
           ? "bg-[#eef2ff] text-[#4756d6]"
           : "bg-[#e8f5ee] text-[#1e7a46]"
@@ -66,20 +65,30 @@ function SourceBadge({ sourceKind }: { sourceKind: Doc<"agentFiles">["sourceKind
 }
 
 export function DocumentTable({
-  searchTerm,
-  filters = defaultDocumentFilters,
-  onClearSearch,
-  onClearFilters,
+  previewFile,
+  onClearPreview,
 }: {
-  searchTerm: string;
-  filters?: DocumentFilters;
-  onClearSearch?: () => void;
-  onClearFilters?: () => void;
+  previewFile?: Doc<"agentFiles"> | null;
+  onClearPreview?: () => void;
 }) {
-  const { results, status, loadMore, searchTerm: shownTerm } =
-    useStableAgentFileSearch(searchTerm, filters);
+  const { isAuthenticated } = useConvexAuth();
+  const deleteByKey = useMutation(api.agentFilesDb.deleteByKey);
+  const { results, status, loadMore } = usePaginatedQuery(
+    api.agentFilesDb.searchList,
+    isAuthenticated ? { searchTerm: "" } : "skip",
+    { initialNumItems: DOCUMENTS_PAGE_SIZE },
+  );
   const sentinelRef = useRef<HTMLDivElement>(null);
   const [previewDoc, setPreviewDoc] = useState<PreviewDoc | null>(null);
+  const [dismissedRouteKey, setDismissedRouteKey] = useState<string | null>(null);
+  const [prevPreviewKey, setPrevPreviewKey] = useState<string | null>(null);
+  const previewKey = previewFile?.key ?? null;
+  if (previewKey !== prevPreviewKey) {
+    // Route preview changed or was cleared; clear any earlier dismissal so
+    // the same file can be reopened (e.g. from global search).
+    setPrevPreviewKey(previewKey);
+    setDismissedRouteKey(null);
+  }
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -96,10 +105,44 @@ export function DocumentTable({
     return () => observer.disconnect();
   }, [loadMore, status]);
 
-  const hasSearch = shownTerm.trim().length > 0;
-  const hasActiveFilters = activeDocumentFilterCount(filters) > 0;
+  const handleDelete = useCallback(
+    (file: Doc<"agentFiles">) => {
+      void (async () => {
+        try {
+          const response = await fetch("/api/documents/object", {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ key: file.key }),
+          });
+          if (!response.ok) {
+            const result = (await response
+              .json()
+              .catch(() => null)) as { error?: string } | null;
+            throw new Error(result?.error ?? "Could not delete the document");
+          }
+        } catch (error: unknown) {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : "Could not delete the document",
+          );
+          return;
+        }
+        try {
+          await deleteByKey({ key: file.key });
+        } catch (error: unknown) {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : "Could not delete the document",
+          );
+        }
+      })();
+    },
+    [deleteByKey],
+  );
 
-  const openPreview = (file: Doc<"agentFiles">) => {
+  const openPreview = useCallback((file: Doc<"agentFiles">) => {
     const mediaType = file.mediaType ?? "";
     if (isPreviewSupported(file.name, mediaType)) {
       setPreviewDoc({
@@ -110,26 +153,32 @@ export function DocumentTable({
     } else {
       showPreviewUnsupportedToast(file.key);
     }
-  };
+  }, []);
+
+  const routedPreview = previewFile && dismissedRouteKey !== previewFile.key && isPreviewSupported(previewFile.name, previewFile.mediaType ?? "")
+    ? { storageKey: previewFile.key, name: previewFile.name, type: previewFile.mediaType ?? "" }
+    : null;
+  const activePreview = previewDoc ?? routedPreview;
 
   return (
     <>
-      <div className="-mx-4.5 mt-5 w-[calc(100%+36px)] overflow-hidden text-ink">
-        <DocumentTableHeader columnsClassName={documentTableColumns} />
+      <div className="w-full overflow-x-auto text-ink">
+        <div className="min-w-[740px] px-2.5">
+          <DocumentTableHeader columnsClassName={documentTableColumns} />
 
-        {status === "LoadingFirstPage" ? (
-          Array.from({ length: 4 }).map((_, index) => (
-            <DocumentRowSkeleton key={index} index={index} />
-          ))
-        ) : (
-          <>
-            {results.map((file) => (
-              <div
-                key={file._id}
-                role="row"
-                onClick={() => openPreview(file)}
-                className={`group grid h-11 cursor-pointer items-center ${documentTableColumns} pl-15 pr-8 text-xs leading-4 text-[#3f4148] transition-colors hover:bg-[#f7f7f8]`}
-              >
+          {status === "LoadingFirstPage" ? (
+            Array.from({ length: 4 }).map((_, index) => (
+              <DocumentRowSkeleton key={index} index={index} />
+            ))
+          ) : (
+            <>
+              {results.map((file) => (
+                <div
+                  key={file._id}
+                  role="row"
+                  onClick={() => openPreview(file)}
+                  className={`group grid h-11 cursor-pointer items-center ${documentTableColumns} rounded-lg px-2 text-xs leading-4 text-[#3f4148] transition-colors hover:bg-sidebar-hover/60`}
+                >
                 <button
                   type="button"
                   onClick={(e) => {
@@ -139,42 +188,25 @@ export function DocumentTable({
                   className="flex min-w-0 items-center gap-2 text-left focus-visible:outline-none focus-visible:underline"
                 >
                   <DocumentFileIcon filename={file.name} />
-                  <span className="truncate text-[13px] font-medium text-ink-soft">{file.name}</span>
+                  <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-[13px] font-medium text-ink-soft md:text-ellipsis max-md:[mask-image:linear-gradient(to_right,black_calc(100%_-_24px),transparent_100%)] max-md:[-webkit-mask-image:linear-gradient(to_right,black_calc(100%_-_24px),transparent_100%)]">
+                    {file.name}
+                  </span>
                 </button>
                 <SourceBadge sourceKind={file.sourceKind} />
-                <span>{getFileTypeLabel(file.name)}</span>
-                <span>{file.size != null ? formatBytes(file.size) : "—"}</span>
-                <span>{dateFormatter.format(file.lastActivityAt ?? file._creationTime)}</span>
-                <button
-                  type="button"
-                  aria-label="Preview document"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openPreview(file);
-                  }}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-md text-text-dim opacity-0 transition-[background-color,opacity] group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[#f1f1f2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-                >
-                  <MoreHorizontal aria-hidden="true" className="size-4" strokeWidth={2.5} />
-                </button>
+                <span className="whitespace-nowrap">{getFileTypeLabel(file.name)}</span>
+                <span className="whitespace-nowrap">{file.size != null ? formatBytes(file.size) : "—"}</span>
+                <span className="whitespace-nowrap">{dateFormatter.format(file.lastActivityAt ?? file._creationTime)}</span>
+                <ChatHistoryActionsPopover
+                  title={file.name}
+                  onDelete={() => handleDelete(file)}
+                />
               </div>
             ))}
 
-            {results.length === 0 ? (
-              hasSearch ? (
-                <DocumentSearchEmptyState
-                  term={shownTerm.trim()}
-                  onClearSearch={onClearSearch}
-                />
-              ) : (
-                <DocumentEmptyState
-                  hasActiveFilters={hasActiveFilters}
-                  onClearFilters={onClearFilters}
-                />
-              )
-            ) : null}
+            {results.length === 0 ? <DocumentEmptyState /> : null}
 
             {status === "LoadingMore" ? (
-              <div className="mx-2 flex h-9 items-center px-13 text-xs font-medium text-[#a0a2a8]">
+              <div className="flex h-9 items-center px-4.5 text-xs font-medium text-[#a0a2a8]">
                 Loading…
               </div>
             ) : null}
@@ -182,13 +214,20 @@ export function DocumentTable({
             <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
           </>
         )}
+        </div>
       </div>
 
       <PreviewModal
-        storageKey={previewDoc?.storageKey ?? null}
-        filename={previewDoc?.name ?? ""}
-        mediaType={previewDoc?.type}
-        onClose={() => setPreviewDoc(null)}
+        storageKey={activePreview?.storageKey ?? null}
+        filename={activePreview?.name ?? ""}
+        mediaType={activePreview?.type}
+        onClose={() => {
+          setPreviewDoc(null);
+          if (routedPreview) {
+            setDismissedRouteKey(routedPreview.storageKey);
+            onClearPreview?.();
+          }
+        }}
       />
     </>
   );

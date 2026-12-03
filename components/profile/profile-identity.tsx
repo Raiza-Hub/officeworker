@@ -28,7 +28,7 @@ export function ProfileIdentity() {
       aria-label="Profile details"
       className="flex flex-col items-center text-center"
     >
-      <div className="flex size-24 items-center justify-center overflow-hidden rounded-full bg-sidebar-avatar">
+      <div className="flex size-24 items-center justify-center overflow-hidden rounded-full">
         {image ? (
           <Image
             src={image}

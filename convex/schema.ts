@@ -438,9 +438,29 @@ export default defineSchema({
     lastActivityAt: v.number(),
   })
     .index("by_thread", ["threadId"])
+    .index("by_user_thread", ["userId", "threadId"])
     .index("by_user_activity", ["userId", "lastActivityAt"])
     .index("by_user_status_activity", ["userId", "status", "lastActivityAt"])
-    .index("by_status_activity", ["status", "lastActivityAt"]),
+    .index("by_status_activity", ["status", "lastActivityAt"])
+    .searchIndex("search_title", {
+      searchField: "title",
+      filterFields: ["userId"],
+    }),
+
+  chatSearchMessages: defineTable({
+    userId: v.id("users"),
+    threadId: v.string(),
+    messageId: v.string(),
+    role: v.union(v.literal("user"), v.literal("assistant")),
+    text: v.string(),
+    messageOrder: v.number(),
+  })
+    .index("by_thread", ["threadId"])
+    .index("by_message", ["messageId"])
+    .searchIndex("search_text", {
+      searchField: "text",
+      filterFields: ["userId"],
+    }),
 
   messageAttachments: defineTable({
     messageId: v.string(),

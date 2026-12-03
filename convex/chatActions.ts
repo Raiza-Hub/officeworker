@@ -449,6 +449,13 @@ export const generateReply = internalAction({
         }
       }
     } finally {
+      try {
+        await ctx.runMutation(internal.chat.reindexThreadSearch, {
+          threadId: args.threadId,
+        });
+      } catch (reindexError) {
+        console.error("failed to reindex thread search", reindexError);
+      }
       if (startedAt !== null) {
         await ctx.runMutation(internal.chat.recordTurnFinished, {
           promptMessageId: args.promptMessageId,
