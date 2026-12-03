@@ -16,6 +16,7 @@ import { useState } from "react";
 import { api } from "@/convex/_generated/api";
 import { SignOutButton } from "@/components/auth/sign-out-button";
 import { ChatHistorySection } from "@/components/chat-history/chat-history-section";
+import { GlobalSearchDialog } from "@/components/sidebar/global-search-dialog";
 import { useSidebar } from "@/components/sidebar/sidebar-context";
 import { SidebarLink, sidebarLinkFocusRingClassName } from "@/components/sidebar/sidebar-link";
 import { SidebarTrigger } from "@/components/sidebar/sidebar-trigger";
@@ -79,6 +80,7 @@ export function SidebarNavContent() {
   const { isMobile } = useSidebar();
   const startNewChat = useChatStore((state) => state.startNewChat);
   const [settingsExpanded, setSettingsExpanded] = useState(true);
+  const [searchOpen, setSearchOpen] = useState(false);
   const currentUser = useQuery(
     api.users.current,
     isAuthenticated ? {} : "skip",
@@ -111,7 +113,7 @@ export function SidebarNavContent() {
             </>
           ) : (
             <>
-              <span className="inline-flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-full bg-sidebar-avatar text-[10px] leading-none font-semibold tracking-[-0.02em] text-white">
+              <span className="inline-flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-full text-[10px] leading-none font-semibold tracking-[-0.02em] text-white">
                 {profileImage ? (
                   <Image
                     src={profileImage}
@@ -136,6 +138,7 @@ export function SidebarNavContent() {
             type="button"
             aria-label="Search"
             title="Search"
+            onClick={() => setSearchOpen(true)}
             className={`inline-flex size-7 shrink-0 items-center justify-center rounded-full text-[#646770] transition-colors hover:bg-surface-hover-soft hover:text-secondary-foreground ${focusRingClassName}`}
           >
             <Search
@@ -200,6 +203,7 @@ export function SidebarNavContent() {
       <div className="shrink-0 px-3 pb-3 pt-3">
         <SignOutButton collapsed={false} />
       </div>
+      <GlobalSearchDialog open={searchOpen} onOpenChange={setSearchOpen} />
     </div>
   );
 }

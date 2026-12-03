@@ -433,6 +433,9 @@ export const sendMessage = mutation({
       });
       await touchUsageSession(ctx, userId, args.threadId, activityAt);
     }
+    await ctx.scheduler.runAfter(0, internal.chat.reindexThreadSearch, {
+      threadId: args.threadId,
+    });
     if (isFirstMessage) {
       await ctx.scheduler.runAfter(
         0,
@@ -598,6 +601,9 @@ export const editMessage = mutation({
     });
 
     await deleteMessagesAfterOrder(ctx, args.threadId, targetOrder);
+    await ctx.scheduler.runAfter(0, internal.chat.reindexThreadSearch, {
+      threadId: args.threadId,
+    });
 
     if (deletedIds.size > 0) {
       const attachmentRows = await ctx.db
@@ -720,6 +726,10 @@ export const editMessage = mutation({
       await touchUsageSession(ctx, userId, args.threadId, activityAt);
     }
 
+    await ctx.scheduler.runAfter(0, internal.chat.reindexThreadSearch, {
+      threadId: args.threadId,
+    });
+
     if (isFirstPrompt) {
       await ctx.scheduler.runAfter(
         0,
@@ -839,6 +849,9 @@ export const regenerateReply = mutation({
     }
 
     await deleteMessagesAfterOrder(ctx, args.threadId, targetOrder);
+    await ctx.scheduler.runAfter(0, internal.chat.reindexThreadSearch, {
+      threadId: args.threadId,
+    });
 
     const threadAttachmentRows = await ctx.db
       .query("messageAttachments")
@@ -1071,6 +1084,238 @@ export const listThreads = query({
   },
 });
 
+function makeSearchSnippet(text: string, term: string): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (normalized.length <= 180) return normalized;
+  const matchAt = normalized.toLocaleLowerCase().indexOf(term.toLocaleLowerCase());
+  const start = Math.max(0, (matchAt < 0 ? 0 : matchAt) - 55);
+  const end = Math.min(normalized.length, start + 170);
+  return `${start > 0 ? "…" : ""}${normalized.slice(start, end)}${end < normalized.length ? "…" : ""}`;
+}
+
+export const reindexThreadSearch = internalMutation({
+  args: { threadId: v.string() },
+  handler: async (ctx, { threadId }) => {
+    const [activity, existingRows] = await Promise.all([
+      ctx.db.query("threadActivity")
+        .withIndex("by_thread", (q) => q.eq("threadId", threadId))
+        .first(),
+      ctx.db.query("chatSearchMessages")
+        .withIndex("by_thread", (q) => q.eq("threadId", threadId))
+        .collect(),
+    ]);
+    if (!activity || activity.status === "draft") {
+      await Promise.all(existingRows.map((row) => ctx.db.delete(row._id)));
+      return;
+    }
+    const messages = await listThreadAgentMessages(ctx, threadId);
+    const rows = messages.flatMap((message) => {
+      const role = agentMessageRole(message);
+      const text = agentMessageText(message).trim();
+      const messageId = message._id ?? message.id;
+      if (
+        (role !== "user" && role !== "assistant") ||
+        !text ||
+        !messageId ||
+        typeof message.order !== "number"
+      ) return [];
+      return [{ messageId, role: role as "user" | "assistant", text, messageOrder: message.order }];
+    });
+    const currentIds = new Set(rows.map((row) => row.messageId));
+    await Promise.all(
+      existingRows
+        .filter((row) => !currentIds.has(row.messageId))
+        .map((row) => ctx.db.delete(row._id)),
+    );
+    const existingByMessageId = new Map(existingRows.map((row) => [row.messageId, row]));
+    await Promise.all(rows.map((row) => {
+      const existing = existingByMessageId.get(row.messageId);
+      return existing
+        ? ctx.db.patch(existing._id, { userId: activity.userId, ...row })
+        : ctx.db.insert("chatSearchMessages", { userId: activity.userId, threadId, ...row });
+    }));
+  },
+});
+
+export const searchThreads = query({
+  args: { searchTerm: v.string() },
+  handler: async (ctx, { searchTerm }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    const term = searchTerm.trim();
+    const byThread = new Map<string, { threadId: string; title: string; snippet: string; lastActivityAt: number }>();
+    const add = (activity: { threadId: string; title?: string; status?: "draft" | "active"; lastActivityAt: number }, snippet: string) => {
+      if (activity.status === "draft") return;
+      const previous = byThread.get(activity.threadId);
+      byThread.set(activity.threadId, {
+        threadId: activity.threadId,
+        title: activity.title?.trim() || "New chat",
+        snippet: previous?.snippet || snippet,
+        lastActivityAt: Math.max(previous?.lastActivityAt ?? 0, activity.lastActivityAt),
+      });
+    };
+
+    if (!term) {
+      const recent = await ctx.db
+        .query("threadActivity")
+        .withIndex("by_user_activity", (q) => q.eq("userId", userId))
+        .order("desc")
+        .take(12);
+      recent.forEach((activity) => add(activity, ""));
+    } else {
+      const [titles, messageRows] = await Promise.all([
+        ctx.db.query("threadActivity").withSearchIndex("search_title", (q) =>
+          q.search("title", term).eq("userId", userId),
+        ).take(30),
+        ctx.db.query("chatSearchMessages").withSearchIndex("search_text", (q) =>
+          q.search("text", term).eq("userId", userId),
+        ).take(50),
+      ]);
+      const matchingByThread = new Map<string, (typeof messageRows)[number]>();
+      for (const row of messageRows) {
+        const matching = matchingByThread.get(row.threadId);
+        if (!matching || row.messageOrder > matching.messageOrder) matchingByThread.set(row.threadId, row);
+      }
+      const threadIds = new Set([...titles, ...messageRows].map((row) => row.threadId));
+      const activities = await Promise.all([...threadIds].map((threadId) =>
+        ctx.db.query("threadActivity")
+          .withIndex("by_user_thread", (q) => q.eq("userId", userId).eq("threadId", threadId))
+          .first(),
+      ));
+      activities.forEach((activity) => {
+        if (!activity) return;
+        const matching = matchingByThread.get(activity.threadId);
+        add(activity, matching ? makeSearchSnippet(matching.text, term) : "Chat title match");
+      });
+    }
+    return [...byThread.values()]
+      .sort((a, b) => b.lastActivityAt - a.lastActivityAt)
+      .slice(0, 12);
+  },
+});
+
+type ThreadSearchRow = { threadId: string; lastActivityAt: number };
+
+function threadSearchCursorKey(row: ThreadSearchRow): string {
+  return JSON.stringify([row.lastActivityAt, row.threadId]);
+}
+
+/**
+ * Returns the index of the first row strictly after the cursor in the sort
+ * order (lastActivityAt desc, threadId asc). Ties stay stable across
+ * requests even when rows shift, so paging never duplicates or skips
+ * unchanged threads.
+ */
+function threadSearchCursorStart(
+  sorted: ThreadSearchRow[],
+  cursor: string | null | undefined,
+): number {
+  if (!cursor) return 0;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cursor);
+  } catch {
+    return 0;
+  }
+  if (
+    !Array.isArray(parsed) ||
+    parsed.length !== 2 ||
+    typeof parsed[0] !== "number" ||
+    typeof parsed[1] !== "string"
+  ) {
+    return 0;
+  }
+  const [lastActivityAt, threadId] = parsed as [number, string];
+  const index = sorted.findIndex(
+    (row) =>
+      row.lastActivityAt < lastActivityAt ||
+      (row.lastActivityAt === lastActivityAt && row.threadId > threadId),
+  );
+  return index === -1 ? sorted.length : index;
+}
+
+export const searchThreadsPaginated = query({
+  args: {
+    searchTerm: v.string(),
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: async (ctx, { searchTerm, paginationOpts }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    const term = searchTerm.trim();
+
+    if (!term) {
+      const page = await ctx.db
+        .query("threadActivity")
+        .withIndex("by_user_activity", (q) => q.eq("userId", userId))
+        .filter((q) => q.neq(q.field("status"), "draft"))
+        .order("desc")
+        .paginate(paginationOpts);
+      return {
+        ...page,
+        page: page.page.map((activity) => ({
+          threadId: activity.threadId,
+          title: activity.title?.trim() || "New chat",
+          snippet: "",
+          lastActivityAt: activity.lastActivityAt,
+        })),
+      };
+    }
+
+    const byThread = new Map<string, { threadId: string; title: string; snippet: string; lastActivityAt: number }>();
+    const add = (activity: { threadId: string; title?: string; status?: "draft" | "active"; lastActivityAt: number }, snippet: string) => {
+      if (activity.status === "draft") return;
+      const previous = byThread.get(activity.threadId);
+      byThread.set(activity.threadId, {
+        threadId: activity.threadId,
+        title: activity.title?.trim() || "New chat",
+        snippet: previous?.snippet || snippet,
+        lastActivityAt: Math.max(previous?.lastActivityAt ?? 0, activity.lastActivityAt),
+      });
+    };
+
+    const [titles, messageRows] = await Promise.all([
+      ctx.db.query("threadActivity").withSearchIndex("search_title", (q) =>
+        q.search("title", term).eq("userId", userId),
+      ).take(200),
+      ctx.db.query("chatSearchMessages").withSearchIndex("search_text", (q) =>
+        q.search("text", term).eq("userId", userId),
+      ).take(200),
+    ]);
+    const matchingByThread = new Map<string, (typeof messageRows)[number]>();
+    for (const row of messageRows) {
+      const matching = matchingByThread.get(row.threadId);
+      if (!matching || row.messageOrder > matching.messageOrder) matchingByThread.set(row.threadId, row);
+    }
+    const threadIds = new Set([...titles, ...messageRows].map((row) => row.threadId));
+    const activities = await Promise.all([...threadIds].map((threadId) =>
+      ctx.db.query("threadActivity")
+        .withIndex("by_user_thread", (q) => q.eq("userId", userId).eq("threadId", threadId))
+        .first(),
+    ));
+    activities.forEach((activity) => {
+      if (!activity) return;
+      const matching = matchingByThread.get(activity.threadId);
+      add(activity, matching ? makeSearchSnippet(matching.text, term) : "Chat title match");
+    });
+
+    const sorted = [...byThread.values()].sort(
+      (a, b) =>
+        b.lastActivityAt - a.lastActivityAt ||
+        (a.threadId < b.threadId ? -1 : a.threadId > b.threadId ? 1 : 0),
+    );
+    const start = threadSearchCursorStart(sorted, paginationOpts.cursor);
+    const page = sorted.slice(start, start + paginationOpts.numItems);
+    const last = page.length > 0 ? page[page.length - 1]! : undefined;
+    const isDone = start + page.length >= sorted.length;
+    return {
+      page,
+      isDone,
+      continueCursor: isDone || !last ? "" : threadSearchCursorKey(last),
+    };
+  },
+});
+
 export const getThreadSummary = query({
   args: { threadId: v.string(), cacheScope: v.id("users") },
   handler: async (ctx, args) => {
@@ -1164,7 +1409,7 @@ export const deleteThread = mutation({
   handler: async (ctx, args) => {
     const userId = await authorizeThreadAccess(ctx, args.threadId);
     await agent.deleteThreadAsync(ctx, { threadId: args.threadId });
-    const [rows, attachmentRows, timingRows, browserFiles] = await Promise.all([
+    const [rows, attachmentRows, timingRows, browserFiles, searchRows] = await Promise.all([
       ctx.db
         .query("threadActivity")
         .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
@@ -1183,9 +1428,13 @@ export const deleteThread = mutation({
           q.eq("userId", userId).eq("threadId", args.threadId),
         )
         .collect(),
+      ctx.db
+        .query("chatSearchMessages")
+        .withIndex("by_thread", (q) => q.eq("threadId", args.threadId))
+        .collect(),
     ]);
     await Promise.all(
-      [...rows, ...attachmentRows, ...timingRows, ...browserFiles].map((row) =>
+      [...rows, ...attachmentRows, ...timingRows, ...browserFiles, ...searchRows].map((row) =>
         ctx.db.delete(row._id),
       ),
     );

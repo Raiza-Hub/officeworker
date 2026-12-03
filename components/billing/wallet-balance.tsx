@@ -1,14 +1,19 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { useQuery } from "convex/react";
+import { useConvexAuth } from "convex/react";
+import { useQuery } from "convex-helpers/react/cache/hooks";
 import { api } from "@/convex/_generated/api";
 import SlideCommit from "@/components/ui/slide-commit";
 
 const naira = (amount: number) => `₦${amount.toLocaleString("en-NG")}`;
 
 export function WalletBalance() {
-  const wallet = useQuery(api.billing.currentWallet, {});
+  const { isAuthenticated } = useConvexAuth();
+  const wallet = useQuery(
+    api.billing.currentWallet,
+    isAuthenticated ? {} : "skip",
+  );
   const [isAdding, setIsAdding] = useState(false);
   const [amount, setAmount] = useState("5000");
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +72,7 @@ export function WalletBalance() {
                 {naira(wallet.balanceKobo / 100)}
               </p>
             ) : (
-              <div className="h-8 w-48 animate-pulse rounded bg-secondary" />
+              <div className="h-8 w-48 animate-pulse rounded bg-border-muted" />
             )}
           </div>
         </div>

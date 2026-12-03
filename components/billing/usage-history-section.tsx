@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { cn } from "cn";
-import { useQuery } from "convex/react";
+import { useConvexAuth } from "convex/react";
+import { useQuery } from "convex-helpers/react/cache/hooks";
 import { api } from "@/convex/_generated/api";
 import { CircleHelp } from "lucide-react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -103,8 +104,12 @@ const formatDateTick = (value: string) => {
 };
 
 export function UsageHistorySection() {
+  const { isAuthenticated } = useConvexAuth();
   const [selectedRange, setSelectedRange] = useState<BillingRange>("30 days");
-  const history = useQuery(api.billing.usageHistory, { range: selectedRange });
+  const history = useQuery(
+    api.billing.usageHistory,
+    isAuthenticated ? { range: selectedRange } : "skip",
+  );
   const isLoading = history === undefined;
 
   const view = useMemo<UsageHistoryView>(

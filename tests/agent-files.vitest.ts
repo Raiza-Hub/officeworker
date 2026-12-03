@@ -248,3 +248,42 @@ test("deleteDocument removes the tracked agentFiles row", async () => {
   await owner.mutation(api.documents.deleteDocument, { id: docId });
   expect(await listAgentFiles(t)).toHaveLength(0);
 });
+
+test("deleteByKey cascades documents, browserUseFiles, and fileUploads rows", async () => {
+  const t = convexTest(schema, modules);
+  const userId = await createUser(t, "cascade-all@example.com");
+  const key = "documents/dddddddd-dddd-dddd-dddd-dddddddddddd-report.xlsx";
+
+  await t.mutation(internal.agentFilesDb.registerAgentEditedCopy, {
+    userId,
+    key,
+    name: "report.xlsx",
+    mediaType: XLSX_MIME,
+    size: 1024,
+    sourceKind: "document",
+    originKey: "documents/eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee-orig.xlsx",
+    threadId: "thread-cascade-1",
+  });
+  await t.run(async (ctx) =>
+    await ctx.db.insert("fileUploads", {
+      ownerId: userId,
+      storageKey: key,
+      name: "report.xlsx",
+      createdAt: Date.now(),
+    }),
+  );
+
+  const owner = t.withIdentity({ subject: userId });
+  await owner.mutation(api.agentFilesDb.deleteByKey, { key });
+
+  expect(await listAgentFiles(t)).toHaveLength(0);
+  expect(
+    await owner.query(api.documents.getOwnedIdByStorageKey, { storageKey: key }),
+  ).toBeNull();
+  const remaining = await t.run(async (ctx) => ({
+    uploads: await ctx.db.query("fileUploads").collect(),
+    browserFiles: await ctx.db.query("browserUseFiles").collect(),
+  }));
+  expect(remaining.uploads).toHaveLength(0);
+  expect(remaining.browserFiles).toHaveLength(0);
+});

@@ -7,8 +7,11 @@ import { createR2Client, getR2Config, requireOwnedStorageKey } from "../r2";
 const keySchema = z
   .string()
   .trim()
-  .startsWith("documents/")
   .max(300)
+  .refine(
+    (key) => key.startsWith("documents/") || key.startsWith("browser/"),
+    "Invalid storage key",
+  )
   .refine((key) => !key.includes(".."), "Invalid storage key");
 
 const deleteObjectSchema = z.object({

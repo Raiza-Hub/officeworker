@@ -1,5 +1,5 @@
 export const documentTableColumns =
-  "grid-cols-[minmax(0,1fr)_140px_92px_82px_82px_28px]";
+  "grid-cols-[minmax(220px,1fr)_minmax(140px,140px)_minmax(92px,92px)_minmax(82px,82px)_minmax(82px,82px)_minmax(28px,28px)] gap-3";
 
 const nameWidths = ["w-52", "w-36", "w-64", "w-44"];
 
@@ -10,7 +10,7 @@ export function DocumentRowSkeleton({ index = 0 }: { index?: number }) {
     <div
       role="row"
       aria-hidden="true"
-      className={`grid h-11 items-center ${documentTableColumns} pl-15 pr-8 text-xs`}
+      className={`grid h-11 items-center ${documentTableColumns} rounded-lg px-2 text-xs`}
     >
       <div className="flex min-w-0 items-center gap-2">
         <span

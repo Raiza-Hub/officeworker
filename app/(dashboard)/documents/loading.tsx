@@ -27,12 +27,14 @@ export default function Loading() {
             </div>
           </div>
 
-          <div className="-mx-4.5 mt-5 w-[calc(100%+36px)] overflow-hidden text-ink">
-            <DocumentTableHeader columnsClassName={documentTableColumns} />
-            <div role="rowgroup">
-              {Array.from({ length: 4 }).map((_, index) => (
-                <DocumentRowSkeleton key={index} index={index} />
-              ))}
+          <div className="-mx-4.5 w-[calc(100%+36px)] overflow-x-auto text-ink">
+            <div className="min-w-[740px] px-2.5">
+              <DocumentTableHeader columnsClassName={documentTableColumns} />
+              <div role="rowgroup">
+                {Array.from({ length: 4 }).map((_, index) => (
+                  <DocumentRowSkeleton key={index} index={index} />
+                ))}
+              </div>
             </div>
           </div>
         </div>

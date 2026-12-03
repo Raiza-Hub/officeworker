@@ -21,10 +21,10 @@ export function ReportSkeletonRows() {
     <ul className="m-0 list-none divide-y divide-border-soft p-0">
       {Array.from({ length: 3 }).map((_, index) => (
         <li className="grid min-h-16 grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)_96px_128px] items-center gap-3 px-4 py-3" key={index}>
-          <div className="h-4 w-32 animate-pulse rounded bg-secondary" />
-          <div className="h-4 w-16 animate-pulse rounded bg-secondary" />
-          <div className="h-5 w-11 animate-pulse rounded-full bg-secondary" />
-          <div className="ml-auto h-4 w-20 animate-pulse rounded bg-secondary" />
+          <div className="h-4 w-32 animate-pulse rounded bg-border-muted" />
+          <div className="h-4 w-16 animate-pulse rounded bg-border-muted" />
+          <div className="h-5 w-11 animate-pulse rounded-full bg-border-muted" />
+          <div className="ml-auto h-4 w-20 animate-pulse rounded bg-border-muted" />
         </li>
       ))}
     </ul>
@@ -36,11 +36,11 @@ export function InvoiceSkeletonRows() {
     <ul className="m-0 list-none divide-y divide-border-soft p-0">
       {Array.from({ length: 3 }).map((_, index) => (
         <li className="grid min-h-16 grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)_96px_128px_28px] items-center gap-3 px-4 py-3" key={index}>
-          <div className="h-4 w-24 animate-pulse rounded bg-secondary" />
-          <div className="h-4 w-16 animate-pulse rounded bg-secondary" />
-          <div className="h-5 w-11 animate-pulse rounded-full bg-secondary" />
-          <div className="ml-auto h-4 w-20 animate-pulse rounded bg-secondary" />
-          <div className="size-7 animate-pulse rounded-full bg-secondary" />
+          <div className="h-4 w-24 animate-pulse rounded bg-border-muted" />
+          <div className="h-4 w-16 animate-pulse rounded bg-border-muted" />
+          <div className="h-5 w-11 animate-pulse rounded-full bg-border-muted" />
+          <div className="ml-auto h-4 w-20 animate-pulse rounded bg-border-muted" />
+          <div className="size-7 animate-pulse rounded-full bg-border-muted" />
         </li>
       ))}
     </ul>

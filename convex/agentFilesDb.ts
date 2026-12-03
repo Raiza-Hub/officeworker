@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, internalQuery, query, type MutationCtx } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
 import { deriveKind, deriveSizeBucket } from "./fileKinds";
 
 export type FileOwner =
@@ -239,6 +239,42 @@ export const removeByKey = internalMutation({
   },
 });
 
+export const deleteByKey = mutation({
+  args: { key: v.string() },
+  handler: async (ctx, { key }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    const existing = await findAgentFileByKey(ctx, userId, key);
+    if (!existing) return;
+    await ctx.db.delete(existing._id);
+    // Cascade the tracked source rows for this key. The storage object is
+    // deleted by the API route before this mutation runs.
+    const document = await ctx.db
+      .query("documents")
+      .withIndex("by_storage_key", (q) => q.eq("storageKey", key))
+      .unique();
+    if (document && document.ownerId === userId) {
+      await ctx.db.delete(document._id);
+    }
+    const browserFile = await ctx.db
+      .query("browserUseFiles")
+      .withIndex("by_key", (q) => q.eq("key", key))
+      .unique();
+    if (browserFile && browserFile.userId === userId) {
+      await ctx.db.delete(browserFile._id);
+    }
+    const upload = await ctx.db
+      .query("fileUploads")
+      .withIndex("by_owner_key", (q) =>
+        q.eq("ownerId", userId).eq("storageKey", key),
+      )
+      .unique();
+    if (upload) {
+      await ctx.db.delete(upload._id);
+    }
+  },
+});
+
 type IndexRangeBuilder = {
   eq: (field: "userId", value: string) => IndexRangeBuilder;
   gte: (field: "lastActivityAt", value: number) => IndexRangeBuilder;
@@ -257,11 +293,12 @@ export const searchList = query({
     searchTerm: v.string(),
     paginationOpts: paginationOptsValidator,
     kind: v.optional(v.string()),
+    excludeKind: v.optional(v.string()),
     sizeBucket: v.optional(v.string()),
     sourceKind: v.optional(v.string()),
     activityAfter: v.optional(v.number()),
   },
-  handler: async (ctx, { searchTerm, paginationOpts, kind, sizeBucket, sourceKind, activityAfter }) => {
+  handler: async (ctx, { searchTerm, paginationOpts, kind, excludeKind, sizeBucket, sourceKind, activityAfter }) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Not authenticated");
     const term = searchTerm.trim();
@@ -275,6 +312,7 @@ export const searchList = query({
       const filtered = base.filter((q) => {
         const conds = [] as ReturnType<typeof q.eq>[];
         if (kind !== undefined) conds.push(q.eq(q.field("kind"), kind));
+        if (excludeKind !== undefined) conds.push(q.neq(q.field("kind"), excludeKind));
         if (sizeBucket !== undefined) conds.push(q.eq(q.field("sizeBucket"), sizeBucket));
         if (sourceKind !== undefined) conds.push(q.eq(q.field("sourceKind"), sourceKind));
         if (conds.length === 0) return true;
@@ -293,9 +331,24 @@ export const searchList = query({
         if (sourceKind !== undefined) b = b.eq("sourceKind", sourceKind);
         return b as unknown as ReturnType<typeof s.search>;
       });
+    if (excludeKind !== undefined) {
+      q = q.filter((f) => f.neq(f.field("kind"), excludeKind));
+    }
     if (activityAfter !== undefined) {
       q = q.filter((f) => f.gte(f.field("lastActivityAt"), activityAfter));
     }
     return await q.paginate(paginationOpts);
+  },
+});
+
+export const getForCurrentUser = query({
+  args: { key: v.string() },
+  handler: async (ctx, { key }) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) throw new Error("Not authenticated");
+    return await ctx.db
+      .query("agentFiles")
+      .withIndex("by_user_key", (q) => q.eq("userId", userId).eq("key", key))
+      .unique();
   },
 });
